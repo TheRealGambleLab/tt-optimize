@@ -1,0 +1,219 @@
+import sys
+import pickle
+import logging
+import numpy as np
+
+from pathlib import Path
+from copy import deepcopy
+from typing import Callable
+from functools import partial
+from importlib import import_module
+
+from formats import OptimizerSolution, GeneData
+
+from .optimize import Junctions, Interval, getZeroChecker, get_bounds, tau, rss
+
+def overlap(intervals:list[tuple[int,int,int]]) -> dict[tuple[int,int],list[tuple[int,int,int]]]:
+	localInt = deepcopy(intervals)
+	localInt.sort(key = lambda x: (x[0],-1*x[1]))
+	segments = dict()
+	while len(localInt) > 0:
+		check = True
+		bound = [localInt[0][0],localInt[0][1]]
+		temp = [localInt.pop(0)]
+		while check:
+			check = False
+			for i in localInt[:]:
+				if bound[0] <= i[0] <= bound[1]:
+					if i[1] > bound[1]:
+						bound[1] = i[1]
+					temp.append(i)
+					localInt.remove(i)
+					check = True
+				elif bound[0] <= i[1] <= bound[1]:
+					if i[0] < bound[0]:
+						bound[0] = i[0]
+					temp.append(i)
+					localInt.remove(i)
+					check = True
+			temp.sort(key=lambda x: (x[1],x[0]))
+		segments[(bound[0],bound[1])] = temp
+	return segments
+
+def get_event_code(introns:list[tuple[int,int,int]],cps:list[tuple[int,int]]) -> str:
+	# Find critical points
+	five = list(set([i[0] for i in introns]))
+	five.sort()
+	three = list(set([i[1] for i in introns]))
+	three.sort()
+	cleave = list(set([i[0] for i in cps]))
+	cleave.sort()
+	temp = []
+	for i,j in enumerate(five): temp.append((j,'F',i))
+	for i,j in enumerate(three): temp.append((j,'T',i))
+	for i,j in enumerate(cleave): temp.append((j,'C',i))
+	temp.sort()
+
+	# Add junctions to eventCode
+	junction = []
+	for i in introns:
+		x = [-1,-1]
+		for j in temp: #critPoint is still sorted list
+			if i[0] == j[0] and j[1] == 'F': x[0] = j[2]# critpoint is intron start
+			elif i[1] == j[0] and j[1] == 'T': x[1] = j[2]# critpoint is intron end
+		if x[0] < 0 or x[1] < 0: raise TypeError('Invalid Intron')
+		junction.append(x)
+	junction.sort(key=lambda x: (x[1],x[0]))
+
+	# Put together and return code
+	return ''.join([f"{i[1]}{i[2]}" for i in temp]) + ''.join([f"J{j[0]}_{j[1]}" for j in junction])
+
+def find_events(introns:list[tuple[int,int]],cps:np.ndarray) -> list[str]:
+	# Get locations of all critical points (tss, junctions, and cps)
+	critpoints = list(set([0]+[j for i in introns for j in i]+list(cps)))
+	critpoints.sort()
+
+	# Assign parameter for each intron and cps
+	introns_v = [(i[0],i[1],j) for j,i in enumerate(introns)]
+	cps_v = [(c,j+len(introns_v)) for j,c in enumerate(cps)]
+
+	# Determine event intervals
+	intervals = overlap(introns_v)
+
+	# Get introns included in base event (i.e. those that conflict with cleavage)
+	basic = []
+	for i,k in intervals.items():
+		if any([i[0] <= c <= i[1] for c in cps]):
+			basic.extend(k)
+	
+	# Determine event codes required for gene
+	return list(set([get_event_code(x+basic,cps_v) for x in intervals.values()] + [get_event_code(basic,cps_v)]))
+
+def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[int,int,int]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],gene_introns:dict[tuple[int,int],tuple[np.ndarray,np.ndarray]]) -> tuple[Interval,tuple[Callable[[np.ndarray], bool],np.ndarray]]:
+	local_introns = subgroup + basic	
+
+	# Get local v index
+	local_v = np.sort([i[2] for i in local_introns] + [i[1] for i in cleave]) + 1
+
+	# Get local crticical point index
+	local_c = np.sort([0] + [i[0] for i in local_introns] + [i[1] for i in local_introns] + [i[0] for i in cleave])
+	
+	# Get event code
+	event_code = get_event_code(local_introns,cleave)
+
+	# Load functions
+	mod = import_module(event_code)
+	f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
+	f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+	f_dr:Callable[[np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = mod.coverage
+
+	# Populate junctions
+	jct_code = ['J'+j for j in event_code.split('J')[1:]]
+	jct_list = []
+	for j,i in enumerate(local_introns):
+		if i not in subgroup: continue
+		f_jct = getattr(mod,jct_code[j])
+		final, status = gene_introns[(i[0],i[1])]
+		jct_list.append(Junctions(f_jct,final,status,i[0],i[1]))
+	
+	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,tuple(jct_list)), (f_z,local_v)
+
+def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
+	# Add function to path
+	sys.path.append(str(function_dir.resolve()))
+
+	# Assign lambdas
+	introns = [i for i in gene.introns.keys()]
+	introns.sort(key=lambda x: (x[1],x[0]))
+	introns = [(i[0],i[1],j) for j,i in enumerate(introns)]
+	cleave = [(c,i + len(introns)) for i,c in enumerate(gene.cps)]
+	# Find group introns by interval
+	grouped_introns = overlap(introns)
+
+	# Find introns in base event (i.e. those that conflict with cps)
+	basic = []
+	remove_intervals = []
+	basic = []
+	for i,k in grouped_introns.items():
+		if any([i[0] <= c <= i[1] for c in gene.cps]):
+			basic.extend(k)
+			remove_intervals.append(i)
+	for i in remove_intervals: del grouped_introns[i]
+	del remove_intervals
+
+	# Find all intervals 
+	positions = [0]
+	for i in grouped_introns.keys():
+		positions.extend([i[0],i[1]])
+	positions = list(set(positions))
+	positions.sort()
+	positions.append(len(gene.pro))
+
+	basic_start = []
+	basic_stop = []
+	zero_checkers = []
+	intervals = []
+	for start,stop in zip(positions[:-1],positions[1:]):
+		# Check if positions are in the interval
+		if (start,stop) not in grouped_introns.keys():
+			basic_start.append(start)
+			basic_stop.append(stop)
+			continue
+		i,z = initialize_intervals(np.array([start]),np.array([stop]),grouped_introns[(start,stop)],basic,cleave,gene.introns)
+		intervals.append(i)
+		zero_checkers.append(z)
+	
+	# Get intervals for basic intervals
+	i,z = initialize_intervals(np.array(basic_start),np.array(basic_stop),basic,[],cleave,gene.introns)
+	intervals.append(i)
+	zero_checkers.append(z)
+
+	return tuple(intervals),zero_checkers,np.array(cleave)
+
+def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],float]]:
+	### Read gene data to initialize optimizer
+	logger = logging.getLogger()
+	
+	with open(gene_path,'rb') as fb:
+		gene:GeneData = pickle.load(fb)
+	logger.debug('loaded gene')
+
+	# Get parameter bounds
+	bounds = get_bounds(len(gene.introns),gene.cps,gene.pro)
+	logger.debug('loaded bounds')
+	
+	# Get optimization tuple
+	intervals,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene)
+	logger.debug('loaded functions')
+
+	# Get gene minimal gene properties
+	temp = [i for i in gene.introns.keys()]
+	temp.sort(key=lambda x: (x[1],x[0]))
+	if gene.strand == '+':
+		tes = list(gene.tss+gene.cps)
+		tes.sort()
+		genomic_intron = [(i[0]+gene.tss,i[1]+gene.tss) for i in temp]
+	else:
+		tes = list(gene.tss-gene.cps)
+		tes.sort(reverse=True)
+		genomic_intron = [(gene.tss-i[1],gene.tss-i[0]) for i in temp]
+	# ADD BOUNDS TO GENE_PROP
+	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]),(bounds[-1,0],bounds[-1,1]))
+
+	# Get ZeroChecker
+	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
+
+	# Initialize RSS
+	if config['optimizer']['parallel']:
+		global calc_tau
+		def calc_tau(param):
+			return tau(param,gene.pro,cleave)
+
+		global calc_rss
+		def calc_rss(param):
+			return rss(param,gene.tt,intervals,calc_tau,config['experimental']['delay'],config['experimental']['label'])
+	else:
+		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
+		calc_rss = partial(rss,cov=gene.tt,intervals=intervals,calc_tau=calc_tau,delay=config['experimental']['delay'],offset=config['experimental']['label'])
+	return gene_prop,bounds,zeroCheck,calc_rss

@@ -1,0 +1,264 @@
+import matplotlib
+import numpy as np
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from dataclasses import dataclass
+
+from formats import GeneData
+
+from .initialize import initialize_gene
+from .optimize import ParameterEvolution, tau
+
+
+matplotlib.use('Agg')  # Set the rendering backend to 'Agg'
+
+def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
+	# Assume path is a pathlib Path.
+	param.concat()
+	parameter_names = ['g'] + [f'v{i}' for i in range(len(param.parameters[0,:])-2)] + ['p']
+	counter = -1
+	for i,x in enumerate(parameter_names):
+		if i % 4 == 0:
+			if counter >= 0:
+				plt.legend()
+				plt.savefig(path / f'parameters_{counter}.png',dpi=100)
+				plt.close()
+			counter += 1
+			plt.figure()
+			plt.xlabel('generation')
+			plt.ylabel('log10(rate)')
+			plt.title(f'{name} parameters {counter}')
+		plt.plot(param.gen,np.log10(param.parameters[:,i]),'.',label=x,markersize=1)
+	plt.legend()
+	plt.savefig(path / f'parameters_{counter}.png',dpi=100)
+	plt.close()
+
+	# Plot RSS scores
+	plt.figure()
+	plt.ylim(np.log10(min(param.scores)-1),np.log10(min(param.scores[param.gen == 0]+1)))
+	plt.plot(param.gen,np.log10(param.scores),'.',markersize=1)
+	plt.xlabel('generation')
+	plt.ylabel('log10(RSS)')
+	plt.title(name+' RSS')
+	plt.savefig(path / f'{name}_rss.png',dpi=100)
+	plt.close()
+
+@dataclass
+class ExonPositions:
+	start: int
+	stop: int
+	type: str
+
+def get_weight_intervals(introns:list[tuple[int,int]],txend:np.ndarray) -> list[ExonPositions]:
+	# Get list of all intervals:
+	point_coord = [0] # Coordinate
+	point_opens = [ [] ] # Alternatively included intervals starts
+	point_closes = [ [] ] # Alternatively inclued interval ends
+	
+	for i,x in enumerate(introns):
+		# First handle 5' end of the intron
+		if x[0] in point_coord:
+			point_opens[point_coord.index(x[0])].append(i)
+		else:
+			point_coord.append(x[0])
+			point_opens.append([i])
+			point_closes.append([])
+		# Then handle 3' end
+		if x[1] in point_coord:
+			point_closes[point_coord.index(x[1])].append(i)
+		else:
+			point_coord.append(x[1])
+			point_opens.append([])
+			point_closes.append([i])
+	for i in range(len(txend)):
+		point_coord.append(txend[i])
+		point_opens.append([len(introns)+i])
+		point_closes.append([])
+		
+	# Sort
+	idx = np.argsort(point_coord)
+	point_coord = [point_coord[i] for i in idx]
+	point_opens = [point_opens[i] for i in idx]
+	point_closes = [point_closes[i] for i in idx]
+
+	# Find intervals:
+	intervals_intronic = []
+	intervals_alternative = []
+	intervals_exonic = []
+	open_intervals = []
+	for i in range(len(point_coord)-1):
+		# Update intervals:
+		for k in point_opens[i]: open_intervals.append(k)
+		for k in point_closes[i]: open_intervals.remove(k)
+
+		# Check if interval is intronic:
+		if any(x in point_opens[i] for x in point_closes[i+1]):
+			intervals_intronic.append(ExonPositions(point_coord[i],point_coord[i+1],'I'))
+		elif len(open_intervals) > 0:
+			intervals_alternative.append(ExonPositions(point_coord[i],point_coord[i+1],'A'))
+		else:
+			intervals_exonic.append(ExonPositions(point_coord[i],point_coord[i+1],'C'))
+	
+	# Reorder to make plots nicer:
+	output = intervals_intronic+intervals_alternative+intervals_exonic
+	return output
+
+def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int=0,offset:int=5,show_introns:bool=True,bin_size:int=100,resolution:int=400):
+	# Create figure axis
+	fig, axs = plt.subplots(3,1,sharex=True,figsize=(10,4))
+
+	# Organize bins
+	bin_count = len(gene.tt) // bin_size
+	n = np.array_split(np.arange(len(gene.tt)),bin_count)
+	x = np.array([np.min(i) for i in n])
+
+	# Plot PROseq
+	y_pro = np.array([np.sum(gene.pro[i]) for i in n])
+	axs[0].bar(x,y_pro,bin_size)
+	axs[0].set_ylabel('total pro')
+
+	# Plot TTseq
+	y_tt = np.array([np.average(gene.tt[i]) for i in n])
+	axs[1].bar(x,y_tt,bin_size)
+	axs[1].set_ylabel('avg tt')
+
+	# Remove spines and ticks
+	for i in [0,1]:
+		axs[i].spines['top'].set_visible(False)
+		axs[i].spines['right'].set_visible(False)
+		axs[i].tick_params(axis='both', which='both', length=0)
+
+	# Model coverage
+	if len(parameters) > 0:
+		intervals,zero_checkers,cleave = initialize_gene(function_path,gene)
+		
+		# Calculate positional tau
+		t = tau(parameters,gene.pro,cleave)		
+
+		# Allocate array for model
+		model = np.zeros(len(gene.tt))
+
+		g = parameters[0]
+		for x in intervals:
+			# Get local variables
+			local_v = parameters[x.v]
+			local_c = t[x.critical]
+
+			# Calculate precomputed variables
+			vi = x.f_vi(local_v)
+			dr = x.f_dr(local_v,local_c)
+			
+			# Iterate over windows in interval
+			for s0,s1 in zip(x.start,x.stop):
+				# Model coverage
+				model[s0:s1] = x.f_cov(np.arange(s0,s1),t,x.critical,g,local_v,vi,dr,delay,offset)
+		axs[1].plot(np.arange(len(model)),model,color='k',linewidth=0.8)
+	
+	# Create labels
+	introns = [i for i in gene.introns.keys()]
+	exon_weight_intervals = get_weight_intervals(introns,gene.cps)
+	
+	for x in exon_weight_intervals:
+		if x.type == 'I':
+			axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=1,color='black')
+		elif x.type == 'A':
+			axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=2,color='grey')
+		elif x.type == 'C':
+			axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=4,color='silver')
+	# Find cleavage sites
+	for x in gene.cps:
+		axs[-1].plot([x],[0],'r|')
+	y_min = -1
+	if show_introns:
+		# Show splice-sites
+		for j in range(len(gene.introns)):
+			axs[-1].plot(np.arange(start=introns[j][0],stop=introns[j][1]),(-1*j-2)*np.ones(introns[j][1]-introns[j][0]),color='darkgoldenrod')
+		y_min = -2*j-3
+	axs[-1].set_ylim(y_min,1)
+
+	# Remove spines and ticks
+	axs[-1].spines['top'].set_visible(False)
+	axs[-1].spines['right'].set_visible(False)
+	axs[-1].spines['left'].set_visible(False)
+	axs[-1].tick_params(axis='y', which='both', length=0)
+	axs[-1].get_yaxis().set_visible(False)
+
+	# Add x-axis label to the last subplot
+	axs[-1].set_xlabel("Distance from TSS")
+
+	# Adjust layout
+	plt.tight_layout()
+	plt.subplots_adjust(hspace=0.2)
+
+	# Show the plots
+	plt.savefig(out_path,dpi=resolution)
+	plt.close()
+
+def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int,offset:int,resolution:int=400):
+	num_plots = len([i for i in gene.introns.keys()])
+	num_rows = 2
+	num_cols = (num_plots + num_rows - 1) // num_rows
+
+	# Calculate the figure size based on the number of columns
+	fig_width = 4 * num_cols
+	fig_height = 10
+	fig, axes = plt.subplots(nrows=num_rows, ncols=num_cols, figsize=(fig_width, fig_height))
+	if num_cols == 1 or num_rows == 1:
+		axes = axes.reshape((num_rows, num_cols))  # Convert to 2D array even if it's 1D
+
+	intervals,zero_checkers,cleave = initialize_gene(function_path,gene)
+	if len(parameters) > 0:
+		t = tau(parameters,gene.pro,cleave)
+	pro_distance = np.cumsum(gene.pro)
+
+	plt_number = 0
+	for x in intervals:
+		if len(parameters) > 0:
+			# Get local variables
+			local_v = parameters[x.v]
+			local_c = t[x.critical]
+
+			# Calculate precomputed variables
+			vi = x.f_vi(local_v)
+			dr = x.f_dr(local_v,local_c)
+			gj = 1/offset
+		
+		for y in x.jct_list:
+			y.final # positions
+			y.status # values
+			# Get counts for each PRO-seq position
+			pro_positions = [i for i in np.unique(pro_distance[y.final])]
+			counts = np.zeros(len(pro_positions))
+			spliced = np.zeros(len(pro_positions))
+			for i,j in zip(y.final,y.status):
+				idx = pro_positions.index(pro_distance[i])
+				counts[idx] += 1
+				spliced[idx] += j
+
+			# Create plots
+			row = plt_number // num_cols
+			col = plt_number % num_cols
+			ax = axes[row, col]
+			ax.scatter(pro_positions,spliced/counts,counts)
+			ax.set_title(f'Intron ({y.start},{y.stop})')
+			ax.set_xlabel('Polymerases from TSS')
+			ax.set_ylabel('Fractional Splicing Status')
+
+			if len(parameters) > 0:
+				# Get tau for each pro_position
+				pro_predicted = np.unique(pro_distance[min(y.final):max(y.final)])
+				unique_tau = np.unique(t[min(y.final):max(y.final)])
+				predicted = np.array([y.f_jct(gj,local_v,local_c,t+delay,t+delay+offset,vi,dr) for t in unique_tau])
+				ax.plot(pro_predicted,predicted,color='k')
+			plt_number += 1
+
+	# Remove any empty subplots
+	for i in range(num_plots, num_rows * num_cols):
+		row = i // num_cols
+		col = i % num_cols
+		fig.delaxes(axes[row, col])
+
+	plt.tight_layout()
+	plt.savefig(out_path,dpi=resolution)
+	
