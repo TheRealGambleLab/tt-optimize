@@ -3,7 +3,7 @@ import argparse
 
 from pathlib import Path
 
-from src.optimizeTT import optimizeGene
+from optimizeTT import optimizeGene
 
 def main():
 	parser = argparse.ArgumentParser()
