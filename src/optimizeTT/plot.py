@@ -115,12 +115,12 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 
 	# Plot PROseq
 	y_pro = np.array([np.sum(gene.pro[i]) for i in n])
-	axs[0].bar(x,y_pro,bin_size)
+	axs[0].bar(x,y_pro,bin_size, align='edge')
 	axs[0].set_ylabel('total pro')
 
 	# Plot TTseq
 	y_tt = np.array([np.average(gene.tt[i]) for i in n])
-	axs[1].bar(x,y_tt,bin_size)
+	axs[1].bar(x,y_tt,bin_size, align='edge')
 	axs[1].set_ylabel('avg tt')
 
 	# Remove spines and ticks
