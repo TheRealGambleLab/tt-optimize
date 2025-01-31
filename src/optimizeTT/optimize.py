@@ -203,10 +203,10 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:
 			cov_rss += np.sum((cov[s0:s1] - p)**2)
 
 		# Iterate over junctions
-		for y in x.jct_list:
-			if len(y.final) == 0: continue
-			p = y.f_jct(y.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
-			splice_rss += np.sum((y.status - p)**2)
+		#for y in x.jct_list:
+		#	if len(y.final) == 0: continue
+		#	p = y.f_jct(y.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
+		#	splice_rss += np.sum((y.status - p)**2)
 
 	return cov_rss + splice_rss
 
