@@ -12,7 +12,7 @@ from formats import OptimizerSolution, OptimizerPopulation
 
 @dataclass
 class Junctions:
-	f_jct: Callable[[float,np.ndarray,np.ndarray,float,float,np.ndarray,np.ndarray],float] # Function to calculate splicing status
+	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate splicing status
 	final: np.ndarray # Final positions in each read
 	status: np.ndarray # Splicing status at each position (0 or 1)
 	start: int # 5' splice site
@@ -176,7 +176,7 @@ def tau(parameters:np.ndarray,pro:np.ndarray,cleave:np.ndarray) -> np.ndarray:
 		tau[n] = transition_time - (1/v_c)*np.log(1 - pro_count*v_c*p)
 	return tau
 
-def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,offset:float) -> float:
+def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> float:
 	# Calculate tau for each position
 	tau = calc_tau(parameters)
 
@@ -184,7 +184,7 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:
 	splice_rss = 0.0
 
 	g = parameters[0]
-	gj = 1/offset
+	gj = 1/label
 	for x in intervals:
 		# Get local variables
 		local_v = parameters[x.v]
@@ -197,14 +197,15 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:
 		# Iterate over windows in interval
 		for s0,s1 in zip(x.start,x.stop):
 			# Model coverage
-			p = x.f_cov(np.arange(s0,s1),tau,x.critical,g,local_v,vi,dr,delay,offset)
+			p = x.f_cov(np.arange(s0,s1),tau,x.critical,g,local_v,vi,dr,delay,label)
 
 			# Add to coverage RSS
 			cov_rss += np.sum((cov[s0:s1] - p)**2)
 
 		# Iterate over junctions
 		for y in x.jct_list:
-			p = np.array([y.f_jct(gj,local_v,local_c,tau[n]+delay,tau[n]+delay+offset,vi,dr) for n in y.final])
+			if len(y.final) == 0: continue
+			p = y.f_jct(y.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
 			splice_rss += np.sum((y.status - p)**2)
 
 	return cov_rss + splice_rss

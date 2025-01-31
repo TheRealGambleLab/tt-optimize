@@ -215,5 +215,5 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 			return rss(param,gene.tt,intervals,calc_tau,config['experimental']['delay'],config['experimental']['label'])
 	else:
 		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
-		calc_rss = partial(rss,cov=gene.tt,intervals=intervals,calc_tau=calc_tau,delay=config['experimental']['delay'],offset=config['experimental']['label'])
+		calc_rss = partial(rss,cov=gene.tt,intervals=intervals,calc_tau=calc_tau,delay=config['experimental']['delay'],label=config['experimental']['label'])
 	return gene_prop,bounds,zeroCheck,calc_rss

@@ -209,7 +209,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 
 	intervals,zero_checkers,cleave = initialize_gene(function_path,gene)
 	if len(parameters) > 0:
-		t = tau(parameters,gene.pro,cleave)
+		time2nt = tau(parameters,gene.pro,cleave)
 	pro_distance = np.cumsum(gene.pro)
 
 	plt_number = 0
@@ -217,7 +217,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 		if len(parameters) > 0:
 			# Get local variables
 			local_v = parameters[x.v]
-			local_c = t[x.critical]
+			local_c = time2nt[x.critical]
 
 			# Calculate precomputed variables
 			vi = x.f_vi(local_v)
@@ -247,9 +247,8 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 
 			if len(parameters) > 0:
 				# Get tau for each pro_position
-				pro_predicted = np.unique(pro_distance[min(y.final):max(y.final)])
-				unique_tau = np.unique(t[min(y.final):max(y.final)])
-				predicted = np.array([y.f_jct(gj,local_v,local_c,t+delay,t+delay+offset,vi,dr) for t in unique_tau])
+				pro_predicted = pro_distance[min(y.final):max(y.final)]
+				predicted = y.f_jct(np.arange(min(y.final),max(y.final)),time2nt,x.critical,gj,local_v,vi,dr,delay,offset)
 				ax.plot(pro_predicted,predicted,color='k')
 			plt_number += 1
 
