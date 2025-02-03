@@ -23,8 +23,8 @@ def main():
 	logger.addHandler(hdr)
 	logger.setLevel('INFO')
 
-	score = optimizeGene(config_path,gene_name,run_name) 
-	print(f"Ran\t{score}")
+	solution = optimizeGene(config_path,gene_name,run_name) 
+	print(f"Ran\t{solution.scores}")
 
 if __name__ == '__main__':
 	main()

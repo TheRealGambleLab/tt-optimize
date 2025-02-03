@@ -11,7 +11,7 @@ from formats import OptimizerSolution
 from .optimize import optimize
 from .initialize import initialize
 
-def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> float:
+def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSolution:
 	logger = logging.getLogger('__main__')
 
 	logger.info(f"Job:\t{os.environ.get('SLURM_JOB_ID', None)}")
@@ -76,4 +76,4 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> float:
 	logger.info(f"time spent:\t{time.time() - start}")
 	
 	# Return RSS
-	return solution.scores
+	return solution
