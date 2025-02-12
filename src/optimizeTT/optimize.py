@@ -3,20 +3,26 @@ import logging
 import numpy as np
 import multiprocessing as mp
 
-from numba import njit
 from pathlib import Path
 from typing import Callable
 from dataclasses import dataclass
 
 from formats import OptimizerSolution, OptimizerPopulation
 
+from .compiled import differential_evo_core, tau
+
 @dataclass
-class Junctions:
-	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate splicing status
+class Junction:
 	final: np.ndarray # Final positions in each read
 	status: np.ndarray # Splicing status at each position (0 or 1)
 	start: int # 5' splice site
 	stop: int # 3' splice site
+	critical: np.ndarray # Coordinates of critical points
+	v: np.ndarray # index of v in parameter array for use in this interval
+	f_dr: Callable[[np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
+	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
+	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate splicing status
+	weight: float # multiplier for rss calculations
 
 @dataclass
 class Interval:
@@ -27,7 +33,7 @@ class Interval:
 	f_dr: Callable[[np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
 	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate coverage (pos,tau,critNT,G,v,VI,DR,offset,label)
-	jct_list: tuple[Junctions,...] # List of junctions
+	weight: float # multiplier for rss calculations
 
 class ParameterEvolution:
 	def __init__(self,parameters,scores):
@@ -76,26 +82,6 @@ def generateGuess(bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rng:np
 		if counter > 1000: raise(TypeError('Unable to generate valid guess'))
 	return temp
 
-@njit(cache = True)
-def differential_evo_core(temp:np.ndarray,a:np.ndarray,b:np.ndarray,c:np.ndarray,mutation:float,crossover:np.ndarray,bounds:np.ndarray) -> np.ndarray:
-	for i in crossover: # Loop through all crossed over parameters
-		guessing = True
-		a_new = a[i] + mutation*(b[i]-c[i]) # calculate new value for a[i]
-		counter = 0
-		while guessing:
-			if bounds[i][0] > a_new: 
-				a_new = (bounds[i][0] - a_new) + bounds[i][0]
-			elif bounds[i][1] < a_new:
-				a_new = bounds[i][1] - (a_new - bounds[i][1])
-			else: 
-				guessing = False	
-			if counter > 1000:
-				a_new = a[i]
-				guessing = False
-			counter += 1
-		temp[i] = a_new
-	return temp
-
 def basicDiffEvo(input_population:np.ndarray,mutation:float,crossover:float,input_bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rng:np.random.Generator) -> np.ndarray:
 	population = np.log10(input_population)
 	bounds = np.log10(input_bounds)
@@ -142,41 +128,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 		return True
 	return zeroCheck
 
-@njit(cache=True)
-def tau(parameters:np.ndarray,pro:np.ndarray,cleave:np.ndarray) -> np.ndarray:
-	tau = np.zeros(len(pro))
-	cleave_start = min(cleave[:,0])
-	p = parameters[-1] # time / polymerase
-	tau[:cleave_start] = np.cumsum(pro[:cleave_start]*p)
-
-	# Allocate values for iteration
-	pro_count = 0 # number of polymerases passed so far
-	v_c = 0 # Initial rate of cleavage
-	for i in range(1,len(cleave[:,0])):
-		# p = 1 / v_p
-		# v_p_1 = v_p_0 * np.exp(-1*v_c*t)
-		# t = (-1/v_c)*np.ln(1- pro_count * v_c / v_p_0)
-		# v_p_1 = v_p_0 - pro_count * v_c
-		# 1/p_1 = 1/p_0 - pro_count * v_C
-		# p_1 = 1 / (1/p_0 - pro_count * v_c)
-		# p_1 = p_0 / (1 - pro_count * v_c * p_0)
-		p = p / (1 - pro_count*v_c*p)
-		pro_count = 0
-		v_c = np.sum(parameters[cleave[:i,1]+1])
-		transition_time = max(tau)
-		for n in range(cleave[i-1,0],cleave[i,0]):
-			pro_count += pro[n]
-			tau[n] = transition_time - (1/v_c)*np.log(1 - pro_count*v_c*p)
-	p = p / (1 - pro_count * v_c * p)
-	pro_count = 0
-	v_c = np.sum(parameters[cleave[:,1]+1])
-	transition_time = max(tau)
-	for n in range(cleave[-1,0],len(pro)):
-		pro_count += pro[n]
-		tau[n] = transition_time - (1/v_c)*np.log(1 - pro_count*v_c*p)
-	return tau
-
-def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> float:
+def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> float:
 	# Calculate tau for each position
 	tau = calc_tau(parameters)
 
@@ -189,7 +141,7 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:
 		# Get local variables
 		local_v = parameters[x.v]
 		local_c = tau[x.critical]
-
+	
 		# Calculate precomputed variables
 		vi = x.f_vi(local_v)
 		dr = x.f_dr(local_v,local_c)
@@ -198,15 +150,25 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval],calc_tau:
 		for s0,s1 in zip(x.start,x.stop):
 			# Model coverage
 			p = x.f_cov(np.arange(s0,s1),tau,x.critical,g,local_v,vi,dr,delay,label)
-
+	
 			# Add to coverage RSS
-			cov_rss += np.sum((cov[s0:s1] - p)**2)
+			cov_rss += np.sum((cov[s0:s1] - p)**2) * x.weight
 
-		# Iterate over junctions
-		#for y in x.jct_list:
-		#	if len(y.final) == 0: continue
-		#	p = y.f_jct(y.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
-		#	splice_rss += np.sum((y.status - p)**2)
+	# Iterate over junctions
+	for x in junctions:
+		# Get local variables
+		local_v = parameters[x.v]
+		local_c = tau[x.critical]
+	
+		# Calculate precomputed variables
+		vi = x.f_vi(local_v)
+		dr = x.f_dr(local_v,local_c)
+	
+		# Calculate predicted junctional coverage
+		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
+		
+		# Add to junctional RSS
+		splice_rss += np.sum((x.status - p)**2) * x.weight
 
 	return cov_rss + splice_rss
 

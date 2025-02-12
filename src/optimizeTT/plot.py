@@ -131,7 +131,7 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 
 	# Model coverage
 	if len(parameters) > 0:
-		intervals,zero_checkers,cleave = initialize_gene(function_path,gene)
+		intervals,junctions,zero_checkers,cleave = initialize_gene(function_path,gene)
 		
 		# Calculate positional tau
 		t = tau(parameters,gene.pro,cleave)		
@@ -195,7 +195,7 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 	plt.savefig(out_path,dpi=resolution)
 	plt.close()
 
-def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int,offset:int,resolution:int=400):
+def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int,offset:int,pro_normalize:bool=False,resolution:int=400):
 	num_plots = len([i for i in gene.introns.keys()])
 	num_rows = 2
 	num_cols = (num_plots + num_rows - 1) // num_rows
@@ -207,13 +207,20 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 	if num_cols == 1 or num_rows == 1:
 		axes = axes.reshape((num_rows, num_cols))  # Convert to 2D array even if it's 1D
 
-	intervals,zero_checkers,cleave = initialize_gene(function_path,gene)
+	intervals,junctions,zero_checkers,cleave = initialize_gene(function_path,gene)
 	if len(parameters) > 0:
 		time2nt = tau(parameters,gene.pro,cleave)
 	pro_distance = np.cumsum(gene.pro)
 
 	plt_number = 0
-	for x in intervals:
+
+	plot_param = {}
+	for i,j in gene.introns.items():
+		sort_idx = np.argsort(j[0])
+		plot_param[i] = [j[0][sort_idx],j[1][sort_idx],np.nan*np.ones(len(j[0]))]
+
+	# Model coverage for each position
+	for x in junctions:
 		if len(parameters) > 0:
 			# Get local variables
 			local_v = parameters[x.v]
@@ -223,34 +230,43 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 			vi = x.f_vi(local_v)
 			dr = x.f_dr(local_v,local_c)
 			gj = 1/offset
+
+			# Calculate predicted junctional coverage
+			p = x.f_jct(x.final,time2nt,x.critical,gj,local_v,vi,dr,delay,offset)
+
+			# Find indexes of positions in x.final
+			pos = plot_param[(x.start,x.stop)][0]
+			idx = [np.where(pos == i)[0][0] for i in x.final]
+			plot_param[(x.start,x.stop)][2][idx] = p
+
+	# Generate plot
+	for intron,(position,status,predicted) in plot_param.items():
+		#NOTE: In future, this should change to plot all positions instead of just those in the junction object
+		# Get counts for each position
+		if pro_normalize: all_positions = pro_distance[position]
+		else: all_positions = position
 		
-		for y in x.jct_list:
-			y.final # positions
-			y.status # values
-			# Get counts for each PRO-seq position
-			pro_positions = [i for i in np.unique(pro_distance[y.final])]
-			counts = np.zeros(len(pro_positions))
-			spliced = np.zeros(len(pro_positions))
-			for i,j in zip(y.final,y.status):
-				idx = pro_positions.index(pro_distance[i])
-				counts[idx] += 1
-				spliced[idx] += j
+		norm_positions = [i for i in np.unique(all_positions)]
+		counts = np.zeros(len(norm_positions))
+		spliced = np.zeros(len(norm_positions))
+		for i,j in zip(all_positions,status):
+			idx = norm_positions.index(i)
+			counts[idx] += 1
+			spliced[idx] += j
+	
+		# Create plots
+		row = plt_number // num_cols
+		col = plt_number % num_cols
+		ax = axes[row, col]
+		ax.scatter(norm_positions,spliced/counts,counts)
+		ax.set_title(f'Intron ({intron[0]},{intron[1]})')
+		ax.set_xlabel('Polymerases from TSS')
+		ax.set_ylabel('Fractional Splicing Status')
 
-			# Create plots
-			row = plt_number // num_cols
-			col = plt_number % num_cols
-			ax = axes[row, col]
-			ax.scatter(pro_positions,spliced/counts,counts)
-			ax.set_title(f'Intron ({y.start},{y.stop})')
-			ax.set_xlabel('Polymerases from TSS')
-			ax.set_ylabel('Fractional Splicing Status')
-
-			if len(parameters) > 0:
-				# Get tau for each pro_position
-				pro_predicted = pro_distance[min(y.final):max(y.final)]
-				predicted = y.f_jct(np.arange(min(y.final),max(y.final)),time2nt,x.critical,gj,local_v,vi,dr,delay,offset)
-				ax.plot(pro_predicted,predicted,color='k')
-			plt_number += 1
+		if len(parameters) > 0:
+			# Get tau for each pro_position
+			ax.plot(all_positions,predicted,color='k')
+		plt_number += 1
 
 	# Remove any empty subplots
 	for i in range(num_plots, num_rows * num_cols):
