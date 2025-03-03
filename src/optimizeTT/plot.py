@@ -7,9 +7,9 @@ from dataclasses import dataclass
 
 from formats import GeneData
 
-from .initialize import initialize_gene
-from .optimize import ParameterEvolution, tau
-
+from .compiled import tau
+from .optimize import ParameterEvolution
+from .initialize import initialize_gene, assign_lambdas, initialize_junctions
 
 matplotlib.use('Agg')  # Set the rendering backend to 'Agg'
 
@@ -147,7 +147,7 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 
 			# Calculate precomputed variables
 			vi = x.f_vi(local_v)
-			dr = x.f_dr(local_v,local_c)
+			dr = x.f_dr(local_v,vi,local_c)
 			
 			# Iterate over windows in interval
 			for s0,s1 in zip(x.start,x.stop):
@@ -207,66 +207,72 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 	if num_cols == 1 or num_rows == 1:
 		axes = axes.reshape((num_rows, num_cols))  # Convert to 2D array even if it's 1D
 
-	intervals,junctions,zero_checkers,cleave = initialize_gene(function_path,gene)
-	if len(parameters) > 0:
-		time2nt = tau(parameters,gene.pro,cleave)
-	pro_distance = np.cumsum(gene.pro)
-
-	plt_number = 0
-
-	plot_param = {}
-	for i,j in gene.introns.items():
-		sort_idx = np.argsort(j[0])
-		plot_param[i] = [j[0][sort_idx],j[1][sort_idx],np.nan*np.ones(len(j[0]))]
-
-	# Model coverage for each position
-	for x in junctions:
-		if len(parameters) > 0:
-			# Get local variables
-			local_v = parameters[x.v]
-			local_c = time2nt[x.critical]
-
-			# Calculate precomputed variables
-			vi = x.f_vi(local_v)
-			dr = x.f_dr(local_v,local_c)
-			gj = 1/offset
-
-			# Calculate predicted junctional coverage
-			p = x.f_jct(x.final,time2nt,x.critical,gj,local_v,vi,dr,delay,offset)
-
-			# Find indexes of positions in x.final
-			pos = plot_param[(x.start,x.stop)][0]
-			idx = [np.where(pos == i)[0][0] for i in x.final]
-			plot_param[(x.start,x.stop)][2][idx] = p
-
-	# Generate plot
-	for intron,(position,status,predicted) in plot_param.items():
-		#NOTE: In future, this should change to plot all positions instead of just those in the junction object
-		# Get counts for each position
-		if pro_normalize: all_positions = pro_distance[position]
-		else: all_positions = position
+	# Plot state coverage
+	for n_plot,(intron,(positions,status)) in enumerate(gene.introns.items()):
 		
-		norm_positions = [i for i in np.unique(all_positions)]
+		# Switch positions to proseq
+		if pro_normalize: adjusted_positions = gene.pro[positions]
+		else: adjusted_positions = positions
+		
+		# Gather reads by position.
+		norm_positions = [i for i in np.unique(adjusted_positions)]
 		counts = np.zeros(len(norm_positions))
 		spliced = np.zeros(len(norm_positions))
-		for i,j in zip(all_positions,status):
+		for i,j in zip(adjusted_positions,status):
 			idx = norm_positions.index(i)
 			counts[idx] += 1
 			spliced[idx] += j
 	
 		# Create plots
-		row = plt_number // num_cols
-		col = plt_number % num_cols
+		row = n_plot // num_cols
+		col = n_plot % num_cols
 		ax = axes[row, col]
-		ax.scatter(norm_positions,spliced/counts,counts)
+		ax.scatter(norm_positions,spliced/counts,counts**0.5)
 		ax.set_title(f'Intron ({intron[0]},{intron[1]})')
-		ax.set_xlabel('Polymerases from TSS')
+		if pro_normalize: ax.set_xlabel('Polymerases from TSS')
+		else: ax.set_xlabel('Distance from TSS')
 		ax.set_ylabel('Fractional Splicing Status')
 
-		if len(parameters) > 0:
-			# Get tau for each pro_position
-			ax.plot(all_positions,predicted,color='k')
-		plt_number += 1
+	if len(parameters) != 0:
+		# Set up shared parameters
+		grouped_introns, basic, cleave = assign_lambdas(gene)
+		time2nt = tau(parameters,gene.pro,np.array(cleave))
+
+		# Import junctions
+		for n_plot,(intron,(positions,_)) in enumerate(gene.introns.items()):
+			# Get positions to model
+			pos = np.arange(intron[1],max(positions)+1)
+			predicted = np.zeros(len(pos))*np.nan
+
+			# Get equations used to solve for each position
+			junctions,zerocheck = initialize_junctions(intron,pos,predicted,grouped_introns,basic,cleave)
+
+			# Solve for status
+			for jct in junctions:
+				# Get local variables
+				local_v = parameters[jct.v]
+				local_c = time2nt[jct.critical]
+
+				# Calculate precomputed variables
+				vi = jct.f_vi(local_v)
+				dr = jct.f_dr(local_v,vi,local_c)
+				gj = 1/offset
+
+				# Calculate predicted junctional coverage
+				x = jct.f_jct(jct.final,time2nt,jct.critical,gj,local_v,vi,dr,delay,offset)
+
+				# Assign to predicted
+				predicted[jct.final-intron[1]] = x
+			
+			# Switch positions to proseq
+			if pro_normalize: adjusted_positions = gene.pro[pos]
+			else: adjusted_positions = pos
+
+			# Add predictions to plot
+			row = n_plot // num_cols
+			col = n_plot % num_cols
+			ax = axes[row, col]
+			ax.plot(adjusted_positions,predicted,color='k')
 
 	# Remove any empty subplots
 	for i in range(num_plots, num_rows * num_cols):
@@ -276,4 +282,5 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 
 	plt.tight_layout()
 	plt.savefig(out_path,dpi=resolution)
+	plt.close()
 	

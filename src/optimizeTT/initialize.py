@@ -11,7 +11,8 @@ from importlib import import_module
 
 from formats import OptimizerSolution, GeneData
 
-from .optimize import Junction, Interval, getZeroChecker, get_bounds, tau, rss
+from .compiled import tau
+from .optimize import Junction, Interval, getZeroChecker, get_bounds, rss
 
 def overlap(intervals:list[tuple[int,int,int]]) -> dict[tuple[int,int],list[tuple[int,int,int]]]:
 	localInt = deepcopy(intervals)
@@ -98,6 +99,27 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 
 	return required_events, optional_events
 
+def assign_lambdas(gene:GeneData) -> tuple[dict[tuple[int,int],list[tuple[int,int,int]]],list[tuple[int,int,int]],list[tuple[int,int]]]:
+	# Assign lambdas
+	introns = [i for i in gene.introns.keys()]
+	introns.sort(key=lambda x: (x[1],x[0]))
+	introns = [(i[0],i[1],j) for j,i in enumerate(introns)]
+	cleave = [(c,i + len(introns)) for i,c in enumerate(gene.cps)]
+	# Find group introns by interval
+	grouped_introns = overlap(introns)
+
+	# Find introns in base event (i.e. those that conflict with cps)
+	basic = []
+	remove_intervals = []
+	basic = []
+	for i,k in grouped_introns.items():
+		if any([i[0] <= c <= i[1] for c in gene.cps]):
+			basic.extend(k)
+			remove_intervals.append(i)
+	for i in remove_intervals: del grouped_introns[i]
+
+	return grouped_introns,basic,cleave
+
 def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[int,int,int]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> tuple[Interval,tuple[Callable[[np.ndarray], bool],np.ndarray]]:
 	local_introns = subgroup + basic	
 
@@ -114,10 +136,10 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	mod = import_module(event_code)
 	f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 	f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
-	f_dr:Callable[[np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+	f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 	f_cov:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = mod.coverage
 	
-	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,1), (f_z,local_v)
+	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,1.0,event_code), (f_z,local_v)
 
 def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> tuple[list[Junction],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
 	# Sort groups by position
@@ -168,7 +190,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		# Get functions from module
 		f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
-		f_dr:Callable[[np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = getattr(mod,jct_str)
 
 		# Get local v index
@@ -178,7 +200,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		local_c = np.sort([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
 		
 		# Add junction to junction list
-		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,1))
+		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,1.0,event_code))
 
 		# Get new zerochecker
 		zerocheck_list.append((f_z,local_v))
@@ -188,28 +210,11 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 	return junction_list, zerocheck_list
 
-def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...],tuple[Junction,...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
+def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tuple[Interval,...],tuple[Junction,...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
 	# Add function to path
 	sys.path.append(str(function_dir.resolve()))
 
-	# Assign lambdas
-	introns = [i for i in gene.introns.keys()]
-	introns.sort(key=lambda x: (x[1],x[0]))
-	introns = [(i[0],i[1],j) for j,i in enumerate(introns)]
-	cleave = [(c,i + len(introns)) for i,c in enumerate(gene.cps)]
-	# Find group introns by interval
-	grouped_introns = overlap(introns)
-
-	# Find introns in base event (i.e. those that conflict with cps)
-	basic = []
-	remove_intervals = []
-	basic = []
-	for i,k in grouped_introns.items():
-		if any([i[0] <= c <= i[1] for c in gene.cps]):
-			basic.extend(k)
-			remove_intervals.append(i)
-	for i in remove_intervals: del grouped_introns[i]
-	del remove_intervals
+	grouped_introns, basic, cleave = assign_lambdas(gene)
 
 	# Find all intervals 
 	positions = [0]
@@ -222,7 +227,7 @@ def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...
 	basic_start = []
 	basic_stop = []
 	zero_checkers = []
-	intervals = []
+	intervals:list[Interval] = []
 	for start,stop in zip(positions[:-1],positions[1:]):
 		# Check if positions are in the interval
 		if (start,stop) not in grouped_introns.keys():
@@ -237,13 +242,22 @@ def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...
 	i,z = initialize_intervals(np.array(basic_start),np.array(basic_stop),basic,[],cleave)
 	intervals.append(i)
 	zero_checkers.append(z)
+	if weight == 'jct' or weight == 'intron_length':
+		for i in intervals: i.weight = 0.0
 
 	# Get junctions
-	junctions = []
+	junctions:list[Junction] = []
 	for i,(pos,status) in gene.introns.items():
 		jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
 		zero_checkers.extend(z)
 		junctions.extend(jct)
+
+	if weight == 'cov':
+		for j in junctions: j.weight = 0.0
+	elif weight == 'jct':
+		for j in junctions: j.weight = 1000.0
+	elif weight == 'intron_length':
+		for j in junctions: j.weight = 10**6 / (j.stop - j.start)
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
@@ -260,7 +274,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	logger.debug('loaded bounds')
 	
 	# Get optimization tuple
-	intervals,junctions,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene)
+	intervals,junctions,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene,config['optimizer']['weight'])
 	logger.debug('loaded functions')
 
 	# Get gene minimal gene properties

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from formats import OptimizerSolution, OptimizerPopulation
 
-from .compiled import differential_evo_core, tau
+from .compiled import differential_evo_core
 
 @dataclass
 class Junction:
@@ -19,10 +19,11 @@ class Junction:
 	stop: int # 3' splice site
 	critical: np.ndarray # Coordinates of critical points
 	v: np.ndarray # index of v in parameter array for use in this interval
-	f_dr: Callable[[np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
+	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
 	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate splicing status
 	weight: float # multiplier for rss calculations
+	name:str # Event code used
 
 @dataclass
 class Interval:
@@ -30,10 +31,11 @@ class Interval:
 	stop: np.ndarray # interval stops
 	critical: np.ndarray # Coordinates of critical points
 	v: np.ndarray # index of v in parameter array for use in this interval
-	f_dr: Callable[[np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
+	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
 	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate coverage (pos,tau,critNT,G,v,VI,DR,offset,label)
 	weight: float # multiplier for rss calculations
+	name: str # Event code used
 
 class ParameterEvolution:
 	def __init__(self,parameters,scores):
@@ -144,7 +146,7 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...],junct
 	
 		# Calculate precomputed variables
 		vi = x.f_vi(local_v)
-		dr = x.f_dr(local_v,local_c)
+		dr = x.f_dr(local_v,vi,local_c)
 		
 		# Iterate over windows in interval
 		for s0,s1 in zip(x.start,x.stop):
@@ -162,13 +164,16 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...],junct
 	
 		# Calculate precomputed variables
 		vi = x.f_vi(local_v)
-		dr = x.f_dr(local_v,local_c)
+		dr = x.f_dr(local_v,vi,local_c)
 	
 		# Calculate predicted junctional coverage
 		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
+
+		# Remove nans
+		idx = np.isnan(p)
 		
 		# Add to junctional RSS
-		splice_rss += np.sum((x.status - p)**2) * x.weight
+		splice_rss += (np.sum((x.status[~idx] - p[~idx])**2) + np.sum(idx))* x.weight
 
 	return cov_rss + splice_rss
 
