@@ -11,6 +11,7 @@ from importlib import import_module
 
 from formats import OptimizerSolution, GeneData
 
+from .mask import getMask
 from .compiled import tau
 from .optimize import Junction, Interval, getZeroChecker, get_bounds, rss
 
@@ -294,6 +295,9 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	# Get ZeroChecker
 	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
 
+	# Get mask
+	mask = getMask(config['opitmizer']['mask'],gene)
+
 	# Initialize RSS
 	if config['optimizer']['parallel']:
 		global calc_tau
@@ -302,8 +306,8 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 
 		global calc_rss
 		def calc_rss(param):
-			return rss(param,gene.tt,intervals,junctions,calc_tau,config['experimental']['delay'],config['experimental']['label'])
+			return rss(param,gene.tt,mask,intervals,junctions,calc_tau,config['experimental']['delay'],config['experimental']['label'])
 	else:
 		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
-		calc_rss = partial(rss,cov=gene.tt,intervals=intervals,junctions=junctions,calc_tau=calc_tau,delay=config['experimental']['delay'],label=config['experimental']['label'])
+		calc_rss = partial(rss,cov=gene.tt,mask=gene.mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,delay=config['experimental']['delay'],label=config['experimental']['label'])
 	return gene_prop,bounds,zeroCheck,calc_rss

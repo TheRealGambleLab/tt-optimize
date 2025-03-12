@@ -130,7 +130,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 		return True
 	return zeroCheck
 
-def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> float:
+def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> float:
 	# Calculate tau for each position
 	tau = calc_tau(parameters)
 
@@ -150,14 +150,21 @@ def rss(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...],junct
 		
 		# Iterate over windows in interval
 		for s0,s1 in zip(x.start,x.stop):
+			pos = np.arange(s0,s1)
+			pos = pos[mask[pos]]
+
 			# Model coverage
-			p = x.f_cov(np.arange(s0,s1),tau,x.critical,g,local_v,vi,dr,delay,label)
+			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,delay,label)
 	
 			# Add to coverage RSS
-			cov_rss += np.sum((cov[s0:s1] - p)**2) * x.weight
+			cov_rss += np.sum((cov[pos] - p)**2) * x.weight
 
 	# Iterate over junctions
 	for x in junctions:
+		# Skip unused junctions:
+		if x.weight == 0: continue
+		elif len(x.final) == 0: continue
+
 		# Get local variables
 		local_v = parameters[x.v]
 		local_c = tau[x.critical]
