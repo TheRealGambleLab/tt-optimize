@@ -300,7 +300,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
 
 	# Get mask
-	mask = getMask(config['opitmizer']['mask'],gene)
+	mask = getMask(config['optimizer']['mask'],gene)
 
 	# Initialize RSS
 	if config['optimizer']['parallel']:
