@@ -100,7 +100,7 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 					local_introns.extend(j)
 			local_introns = list(set(local_introns))
 			optional_events.append(get_event_code(local_introns,cps_v))
-	optional_events = list(set(optional_events))
+	optional_events = [i for i in set(optional_events) if i not in required_events]
 
 	return required_events, optional_events
 
