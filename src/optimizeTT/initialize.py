@@ -83,7 +83,7 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 	intervals = overlap(introns_v)
 
 	# Get introns included in base event (i.e. those that conflict with cleavage)
-	basic = []
+	basic:list[tuple[int,int,int]] = []
 	for i,k in intervals.items():
 		if any([i[0] <= c <= i[1] for c in gene.cps]):
 			basic.extend(k)
@@ -94,7 +94,11 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 	optional_events = []
 	for intron,(pos,_) in gene.introns.items():
 		for p in pos:
-			local_introns = list(set([j for i,j in intervals.items() if i[0] >= intron[1] and i[1] >= p]+basic))
+			local_introns = [i for i in basic]
+			for i,j in intervals.items():
+				if i[0] >= intron[1] and i[1] >= p:
+					local_introns.extend(j)
+			local_introns = list(set(local_introns))
 			optional_events.append(get_event_code(local_introns,cps_v))
 	optional_events = list(set(optional_events))
 
