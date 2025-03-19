@@ -39,7 +39,7 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 		# Attempt to read output file
 		with open(gene_out_path,'rb') as fb:
 			solution:OptimizerSolution = pickle.load(fb)
-		return solution.scores
+		return solution
 
 	# Initialize gene
 	gene_prop_dict,bounds,zeroCheck,calc_rss = initialize(temp_dir/f"{gene_name}.gene",config)
