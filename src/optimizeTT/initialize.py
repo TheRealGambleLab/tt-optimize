@@ -263,6 +263,8 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 		for j in junctions: j.weight = 1000.0
 	elif weight == 'intron_length':
 		for j in junctions: j.weight = 10**6 / (j.stop - j.start)
+	elif weight == 'even':
+		for j in junctions: j.weight = len(gene.pro) / len(junctions)
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
