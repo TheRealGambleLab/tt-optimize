@@ -257,6 +257,7 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 		zero_checkers.extend(z)
 		junctions.extend(jct)
 
+	# Calculate weights
 	if weight == 'cov':
 		for j in junctions: j.weight = 0.0
 	elif weight == 'jct':
@@ -265,10 +266,20 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 		for j in junctions: j.weight = 10**6 / (j.stop - j.start)
 	elif weight == 'even':
 		for j in junctions: j.weight = len(gene.pro) / len(junctions)
+	elif isinstance(weight,(list,tuple)):
+		# Determine maximum RSS for coverage
+		cov_max = np.sum([np.sum(gene.tt[start:stop]**2) for i in intervals for start,stop in zip(i.start,i.stop)])**2
+		
+		# Determine maximum RSS for junctions
+		jct_max = np.sum([len(j.final) for j in junctions])
+
+		# Set weights based on maximum RSS
+		for i in intervals: i.weight = weight[0]/cov_max
+		for j in junctions: j.weight = weight[1]/jct_max
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
-def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],float]]:
+def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],list[float]]]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
 	

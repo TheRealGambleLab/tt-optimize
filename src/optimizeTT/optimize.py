@@ -130,7 +130,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 		return True
 	return zeroCheck
 
-def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> float:
+def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> list[float]:
 	# Calculate tau for each position
 	tau = calc_tau(parameters)
 
@@ -182,7 +182,7 @@ def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Int
 		# Add to junctional RSS
 		splice_rss += (np.sum((x.status[~idx] - p[~idx])**2) + np.sum(idx))* x.weight
 
-	return cov_rss + splice_rss
+	return [cov_rss, splice_rss]
 
 def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -> str:
 	"""
@@ -211,7 +211,7 @@ def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -
 			else: out_string += 'F'
 	return out_string
 
-def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss:Callable[[np.ndarray],float],config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
+def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss:Callable[[np.ndarray],list[float]],config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
 	logger = logging.getLogger('__main__')
 
 	# Check if previous round concluded
@@ -247,10 +247,10 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		scores = np.ones(len(parameters))*np.inf
 		if config['optimizer']['parallel']:
 			for i,s in enumerate(pool.map(rss,parameters)):
-				scores[i] = s
+				scores[i] = np.sum(s)
 		else:
 			for i in range(len(parameters)):
-				scores[i] = rss(parameters[i])
+				scores[i] = np.sum(rss(parameters[i]))
 		logger.debug('scored population')
 		
 	# Find best scores
@@ -277,10 +277,10 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		scores = np.ones(len(parameters))*np.inf
 		if config['optimizer']['parallel']:
 			for j,s in enumerate(pool.map(rss,parameters)):
-				scores[j] = s
+				scores[j] = np.sum(s)
 		else:
 			for j in range(len(parameters)):
-				scores[j] = rss(parameters[j])
+				scores[j] = np.sum(rss(parameters[j]))
 
 		# Replace if new parameters are better
 		for j in range(config['optimizer']['pop_size']):
@@ -316,7 +316,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 	gene_prop.gen = i
 	gene_prop.seed = seed
 	gene_prop.status = status
-	gene_prop.scores = scores_sorted[0]
+	gene_prop.scores = rss(parameters_sorted[0])
 	gene_prop.parameters = parameters_sorted[0]
 
 	if not config['optimizer']['track_evolution']:
