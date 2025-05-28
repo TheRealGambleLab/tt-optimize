@@ -215,6 +215,8 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 	logger = logging.getLogger('__main__')
 
 	# Check if previous round concluded
+	m = config['optimizer']['multiplier']
+	use_multiplier = isinstance(m,(float,int))
 	if config['optimizer']['parallel']: pool = mp.Pool()
 	try:
 		with open(optimizer_population_path,'rb') as fb:
@@ -238,6 +240,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 
 		# Get first guess
 		parameters = np.array([generateGuess(bounds,zeroCheck,rng) for _ in range(config['optimizer']['pop_size'])])
+		if use_multiplier: parameters[:,-1] = 1 / (m * parameters[:,0])
 		logger.debug('built initial population')
 
 		# Calculate first scores
@@ -268,6 +271,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		# Mutate based on scores
 		f = rng.uniform(config['optimizer']['mutation'][0],config['optimizer']['mutation'][1])
 		parameters = basicDiffEvo(parameters,f,config['optimizer']['cr'],bounds,zeroCheck,rng)
+		if use_multiplier: parameters[:,-1] = 1 / (m * parameters[:,0])
 		
 		# Calculate new RSS
 		scores = np.ones(len(parameters))*np.inf
