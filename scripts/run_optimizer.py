@@ -1,5 +1,6 @@
 import logging
 import argparse
+import numpy as np
 
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def main():
 	logger.setLevel('INFO')
 
 	solution = optimizeGene(config_path,gene_name,run_name) 
-	print(f"Ran\t{solution.scores}")
+	print(f"Ran\t{np.sum(solution.scores)}")
 
 if __name__ == '__main__':
 	main()
