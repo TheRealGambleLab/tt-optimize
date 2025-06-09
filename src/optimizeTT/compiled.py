@@ -26,7 +26,9 @@ def differential_evo_core(temp:np.ndarray,a:np.ndarray,b:np.ndarray,c:np.ndarray
 def tau(parameters:np.ndarray,pro:np.ndarray,cleave:np.ndarray) -> np.ndarray:
 	tau = np.zeros(len(pro))
 	cleave_start = min(cleave[:,0])
-	p = parameters[-1] # time / polymerase
+
+	# Calcualte time per polymerase
+	p = min(cleave_start) / (np.sum(pro[:cleave_start]) * parameters[-1])
 	tau[:cleave_start] = np.cumsum(pro[:cleave_start]*p)
 
 	# Allocate values for iteration

@@ -53,27 +53,6 @@ class ParameterEvolution:
 		self.scores = np.concatenate(self.scores)
 		self.parameters = np.concatenate(self.parameters)
 
-def get_bounds(n_introns:int,cps:np.ndarray,pro_array:np.ndarray) -> np.ndarray:
-	# Assign bounds for coverage, splicing, and cleavage
-	g_bounds = [(10**-5, 10**3)]
-	v_bounds = [(10**-5,10**3) for _ in range(n_introns+len(cps))]
-
-	# Find index of CPS
-	cps_idx = np.min(cps) 
-
-	# Find promoter proximal pause idx (point of max coverage in first half of gene)
-	pause_idx = np.argmax(pro_array[:int(cps_idx/2)])
-	
-	# Get pro-seq coverage in middle of gene
-	mid_gene_pro = pro_array[(pause_idx+100):(cps_idx-100)]
-
-	# {min/pol} = {nt} / ({nt/min} * {pol})
-	t_upper = len(mid_gene_pro) / (10  * np.sum(mid_gene_pro))
-	t_lower = len(mid_gene_pro) / (15000  * np.sum(mid_gene_pro))
-	
-	t_bounds = [(t_lower,t_upper)] # time / polymerase
-	return np.array(g_bounds+v_bounds+t_bounds)
-
 def generateGuess(bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rng:np.random.Generator) -> np.ndarray:
 	invalid = True
 	counter = 0
@@ -110,7 +89,9 @@ def basicDiffEvo(input_population:np.ndarray,mutation:float,crossover:float,inpu
 def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndarray]],pro:np.ndarray,cleave:np.ndarray) -> Callable[[np.ndarray],bool]:
 	# Get array of cleavage rate indexes and maximum counts
 	cleave_idx = cleave[:,1]+1
+	cleave_start = min(cleave[:,0])
 	pro_count = np.array([np.sum(pro[cleave[i,0]:cleave[i+1,0]]) for i in range(len(cleave[:,0])-1)] + [np.sum(pro[cleave[-1,0]:-1])])
+	
 	# Define zerocheck function
 	def zeroCheck(parameters:np.ndarray) -> bool:
 		# Check intron pairs for divide by zero errors
@@ -119,7 +100,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 				return False
 		
 		# Check pro-seq coverage for divide by zero errors
-		p = parameters[-1]
+		p = min(cleave_start) / (np.sum(pro[:cleave_start]) * parameters[-1])
 		v_c = 0
 		for i in range(len(cleave_idx)):
 			v_c += parameters[cleave_idx[i]]

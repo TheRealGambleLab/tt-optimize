@@ -13,7 +13,15 @@ from formats import OptimizerSolution, GeneData
 
 from .mask import getMask
 from .compiled import tau
-from .optimize import Junction, Interval, getZeroChecker, get_bounds, rss
+from .optimize import Junction, Interval, getZeroChecker, rss
+
+def get_bounds(n_introns:int,n_cps:np.ndarray) -> np.ndarray:
+	# Assign bounds for coverage, splicing, cleavage, and elongation rate
+	g_bounds = [(10**-5, 10**3)]
+	v_bounds = [(10**-5,10**3) for _ in range(n_introns+n_cps)]
+	p_bounds = [(10,15000)]
+
+	return np.array(g_bounds+v_bounds+p_bounds)
 
 def overlap(intervals:list[tuple[int,int,int]]) -> dict[tuple[int,int],list[tuple[int,int,int]]]:
 	localInt = deepcopy(intervals)
@@ -288,7 +296,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	logger.debug('loaded gene')
 
 	# Get parameter bounds
-	bounds = get_bounds(len(gene.introns),gene.cps,gene.pro)
+	bounds = get_bounds(len(gene.introns),len(gene.cps))
 	logger.debug('loaded bounds')
 	
 	# Get optimization tuple
@@ -306,8 +314,8 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 		tes = list(gene.tss-gene.cps)
 		tes.sort(reverse=True)
 		genomic_intron = [(gene.tss-i[1],gene.tss-i[0]) for i in temp]
-	# ADD BOUNDS TO GENE_PROP
-	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]),(bounds[-1,0],bounds[-1,1]))
+
+	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]))
 
 	# Get ZeroChecker
 	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
