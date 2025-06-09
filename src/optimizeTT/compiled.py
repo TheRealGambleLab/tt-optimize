@@ -28,7 +28,7 @@ def tau(parameters:np.ndarray,pro:np.ndarray,cleave:np.ndarray) -> np.ndarray:
 	cleave_start = min(cleave[:,0])
 
 	# Calcualte time per polymerase
-	p = min(cleave_start) / (np.sum(pro[:cleave_start]) * parameters[-1])
+	p = cleave_start / (np.sum(pro[:cleave_start]) * parameters[-1])
 	tau[:cleave_start] = np.cumsum(pro[:cleave_start]*p)
 
 	# Allocate values for iteration
