@@ -276,8 +276,8 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 		for j in junctions: j.weight = len(gene.pro) / len(junctions)
 	elif isinstance(weight,(list,tuple)):
 		# Determine maximum RSS for coverage
-		cov_max = np.sum([np.sum(gene.tt[start:stop]**2) for i in intervals for start,stop in zip(i.start,i.stop)])**2
-		
+		cov_max = np.sum([np.sum((gene.tt[start:stop] - np.average(gene.tt[start:stop]))**2) for i in intervals for start,stop in zip(i.start,i.stop)])
+
 		# Determine maximum RSS for junctions
 		jct_max = np.sum([len(j.final) for j in junctions])
 
