@@ -100,7 +100,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 				return False
 		
 		# Check pro-seq coverage for divide by zero errors
-		p = min(cleave_start) / (np.sum(pro[:cleave_start]) * parameters[-1])
+		p = cleave_start / (np.sum(pro[:cleave_start]) * parameters[-1])
 		v_c = 0
 		for i in range(len(cleave_idx)):
 			v_c += parameters[cleave_idx[i]]
