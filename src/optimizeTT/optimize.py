@@ -1,3 +1,4 @@
+import sys
 import pickle
 import logging
 import numpy as np
@@ -120,6 +121,7 @@ def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Int
 
 	g = parameters[0]
 	gj = 1/label
+	epsilon = np.nextafter(np.float64(0),1)
 	for x in intervals:
 		# Get local variables
 		local_v = parameters[x.v]
@@ -136,9 +138,12 @@ def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Int
 
 			# Model coverage
 			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,delay,label)
+			p[p==0] = epsilon
 	
-			# Add to coverage RSS
-			cov_rss += np.sum((cov[pos] - p)**2) * x.weight
+			# Calculate log probability
+			# Poisson distribution: prob = (p ** c) * exp(-p) / (c!)
+			# log(prob) ~ c * ln (p) - p
+			cov_rss -= np.sum(cov[pos] * np.log(p) - p)
 
 	# Iterate over junctions
 	for x in junctions:
@@ -157,11 +162,12 @@ def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Int
 		# Calculate predicted junctional coverage
 		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
 
-		# Remove nans
-		idx = np.isnan(p)
-		
-		# Add to junctional RSS
-		splice_rss += (np.sum((x.status[~idx] - p[~idx])**2) + np.sum(idx))* x.weight
+		# Calculate log probability
+		# Binomial distribution: prob = (p ** x) * (1 - p) ** (1 - x)
+		#with np.errstate(divide='ignore'):
+		prob = (p**x.status)*((1-p)**(1-x.status))
+		prob[prob==0] = epsilon
+		splice_rss -= np.sum(np.log(prob))
 
 	return [cov_rss, splice_rss]
 

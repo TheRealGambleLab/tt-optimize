@@ -12,7 +12,7 @@ from importlib import import_module
 from formats import OptimizerSolution, GeneData
 
 from .mask import getMask
-from .compiled import tau
+from .compiled import tau, likelihood_fixed_component
 from .optimize import Junction, Interval, getZeroChecker, rss
 
 def get_bounds(n_introns:int,n_cps:np.ndarray) -> np.ndarray:
@@ -287,7 +287,7 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
-def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],list[float]]]:
+def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],list[float]],float]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
 	
@@ -323,6 +323,11 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	# Get mask
 	mask = getMask(config['optimizer']['mask'],gene)
 
+	# Calculate fixed component of likelihood
+	pos = np.concatenate([np.arange(s0,s1) for x in intervals for s0,s1 in zip(x.start,x.stop)])
+	masked_pos = pos[mask[pos]]
+	likelihood_fix_comp = likelihood_fixed_component(gene.tt,masked_pos)
+
 	# Initialize RSS
 	if config['optimizer']['parallel']:
 		global calc_tau
@@ -335,4 +340,4 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	else:
 		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
 		calc_rss = partial(rss,cov=gene.tt,mask=mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,delay=config['experimental']['delay'],label=config['experimental']['label'])
-	return gene_prop,bounds,zeroCheck,calc_rss
+	return gene_prop,bounds,zeroCheck,calc_rss,likelihood_fix_comp

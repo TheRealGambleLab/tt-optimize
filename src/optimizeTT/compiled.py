@@ -1,3 +1,4 @@
+import math
 import numpy as np
 
 from numba import njit
@@ -57,3 +58,10 @@ def tau(parameters:np.ndarray,pro:np.ndarray,cleave:np.ndarray) -> np.ndarray:
 		pro_count += pro[n]
 		tau[n] = transition_time - (1/v_c)*np.log(1 - pro_count*v_c*p)
 	return tau
+
+@njit(cache=True)
+def likelihood_fixed_component(cov:np.ndarray,pos:np.ndarray) -> float:
+	fixed_component = 0
+	for c in cov[pos]: 
+		fixed_component += math.lgamma(c+1)
+	return fixed_component

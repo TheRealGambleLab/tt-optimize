@@ -34,13 +34,13 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	plt.savefig(path / f'parameters_{counter}.png',dpi=100)
 	plt.close()
 
-	# Plot RSS scores
+	# Plot Likelihood
 	plt.figure()
-	plt.ylim(np.log10(min(param.scores)-1),np.log10(min(param.scores[param.gen == 0]+1)))
-	plt.plot(param.gen,np.log10(param.scores),'.',markersize=1)
+	plt.ylim(min(param.scores)),min(param.scores[param.gen == 0])
+	plt.plot(param.gen,param.scores,'.',markersize=1)
 	plt.xlabel('generation')
-	plt.ylabel('log10(RSS)')
-	plt.title(name+' RSS')
+	plt.ylabel('-log(likelihood)')
+	plt.title(name+' Score')
 	plt.savefig(path / f'{name}_rss.png',dpi=100)
 	plt.close()
 
