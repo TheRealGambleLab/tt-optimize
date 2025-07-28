@@ -140,7 +140,7 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	local_v = np.sort([i[2] for i in local_introns] + [i[1] for i in cleave]) + 1
 
 	# Get local crticical point index
-	local_c = np.sort([0] + [i[0] for i in local_introns] + [i[1] for i in local_introns] + [i[0] for i in cleave])
+	local_c = np.sort(list(set([0] + [i[0] for i in local_introns] + [i[1] for i in local_introns] + [i[0] for i in cleave])))
 	
 	# Get event code
 	event_code = get_event_code(local_introns,cleave)
