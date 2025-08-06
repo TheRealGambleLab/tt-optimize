@@ -8,12 +8,13 @@ from copy import deepcopy
 from typing import Callable
 from functools import partial
 from importlib import import_module
+from collections import defaultdict
 
 from formats import OptimizerSolution, GeneData
 
 from .mask import getMask
 from .compiled import tau, likelihood_fixed_component
-from .optimize import Junction, Interval, getZeroChecker, rss
+from .optimize import Junction, Interval, getZeroChecker, all_scores
 
 def get_bounds(n_introns:int,n_cps:np.ndarray) -> np.ndarray:
 	# Assign bounds for coverage, splicing, cleavage, and elongation rate
@@ -79,12 +80,24 @@ def get_event_code(introns:list[tuple[int,int,int]],cps:list[tuple[int,int]]) ->
 	return ''.join([f"{i[1]}{i[2]}" for i in temp]) + ''.join([f"J{j[0]}_{j[1]}" for j in junction])
 
 def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
+	# Get introns
+	if isinstance(gene.introns,(list,tuple)):
+		gene_introns = defaultdict(lambda: ([], []))
+		for x in gene.introns:
+			for i, (a,b) in x.items():
+				gene_introns[i][0].append(a)
+				gene_introns[i][1].append(b)
+		gene_introns = dict(gene_introns)
+		for i, (a,b) in gene_introns.items():
+			gene_introns[i] = (np.concatenate(a),np.concatenate(b))
+	else: gene_introns = gene.introns
+
 	# Get locations of all critical points (tss, junctions, and cps)
-	critpoints = list(set([0]+[j for i in gene.introns.keys() for j in i]+list(gene.cps)))
+	critpoints = list(set([0]+[j for i in gene_introns.keys() for j in i]+list(gene.cps)))
 	critpoints.sort()
 
 	# Assign parameter for each intron and cps
-	introns_v = [(i[0],i[1],j) for j,i in enumerate(gene.introns.keys())]
+	introns_v = [(i[0],i[1],j) for j,i in enumerate(gene_introns.keys())]
 	cps_v = [(c,j+len(introns_v)) for j,c in enumerate(gene.cps)]
 
 	# Determine event intervals
@@ -100,7 +113,7 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 
 	# Determine which events are optional
 	optional_events = []
-	for intron,(pos,_) in gene.introns.items():
+	for intron,(pos,_) in gene_introns.items():
 		for p in pos:
 			local_introns = [i for i in basic]
 			for i,j in intervals.items():
@@ -114,7 +127,9 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 
 def assign_lambdas(gene:GeneData) -> tuple[dict[tuple[int,int],list[tuple[int,int,int]]],list[tuple[int,int,int]],list[tuple[int,int]]]:
 	# Assign lambdas
-	introns = [i for i in gene.introns.keys()]
+	if isinstance(gene.introns,(list,tuple)):
+		introns = [i for x in gene.introns for i in x.keys()]
+	else: introns = [i for i in gene.introns.keys()]
 	introns.sort(key=lambda x: (x[1],x[0]))
 	introns = [(i[0],i[1],j) for j,i in enumerate(introns)]
 	cleave = [(c,i + len(introns)) for i,c in enumerate(gene.cps)]
@@ -223,7 +238,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 	return junction_list, zerocheck_list
 
-def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tuple[Interval,...],tuple[Junction,...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
+def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
 	# Add function to path
 	sys.path.append(str(function_dir.resolve()))
 
@@ -255,16 +270,27 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 	i,z = initialize_intervals(np.array(basic_start),np.array(basic_stop),basic,[],cleave)
 	intervals.append(i)
 	zero_checkers.append(z)
-	if weight == 'jct' or weight == 'intron_length':
-		for i in intervals: i.weight = 0.0
+#	if weight == 'jct' or weight == 'intron_length':
+#		for i in intervals: i.weight = 0.0
 
 	# Get junctions
-	junctions:list[Junction] = []
-	for i,(pos,status) in gene.introns.items():
-		jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
-		zero_checkers.extend(z)
-		junctions.extend(jct)
-
+	if isinstance(gene.introns,(list,tuple)):
+		junctions:list[tuple[Junction,...]] = []
+		for x in gene.introns:
+			local_jct:list[Junction] = []
+			for i,(pos,status) in x.items():
+				jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
+				zero_checkers.extend(z)
+				local_jct.extend(jct)
+			junctions.append(tuple(local_jct))
+	else:
+		junctions:list[Junction] = []
+		for i,(pos,status) in gene.introns.items():
+			jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
+			zero_checkers.extend(z)
+			junctions.extend(jct)
+		junctions = [tuple(junctions)]
+	"""
 	# Calculate weights
 	if weight == 'cov':
 		for j in junctions: j.weight = 0.0
@@ -284,19 +310,23 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 		# Set weights based on maximum RSS
 		for i in intervals: i.weight = weight[0]/cov_max
 		for j in junctions: j.weight = weight[1]/jct_max
+	"""
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
 def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],list[float]],float]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
-	
+	multiTT = isinstance(gene.introns,(list,tuple))
+
 	with open(gene_path,'rb') as fb:
 		gene:GeneData = pickle.load(fb)
 	logger.debug('loaded gene')
 
 	# Get parameter bounds
-	bounds = get_bounds(len(gene.introns),len(gene.cps))
+	if multiTT: all_introns = list(set([i for x in gene.introns for i in x.keys()]))
+	else: all_introns = [i for i in gene.introns.keys()]
+	bounds = get_bounds(len(all_introns),len(gene.cps))
 	logger.debug('loaded bounds')
 	
 	# Get optimization tuple
@@ -304,16 +334,15 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	logger.debug('loaded functions')
 
 	# Get gene minimal gene properties
-	temp = [i for i in gene.introns.keys()]
-	temp.sort(key=lambda x: (x[1],x[0]))
+	all_introns.sort(key=lambda x: (x[1],x[0]))
 	if gene.strand == '+':
 		tes = list(gene.tss+gene.cps)
 		tes.sort()
-		genomic_intron = [(i[0]+gene.tss,i[1]+gene.tss) for i in temp]
+		genomic_intron = [(i[0]+gene.tss,i[1]+gene.tss) for i in all_introns]
 	else:
 		tes = list(gene.tss-gene.cps)
 		tes.sort(reverse=True)
-		genomic_intron = [(gene.tss-i[1],gene.tss-i[0]) for i in temp]
+		genomic_intron = [(gene.tss-i[1],gene.tss-i[0]) for i in all_introns]
 
 	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]))
 
@@ -326,7 +355,19 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	# Calculate fixed component of likelihood
 	pos = np.concatenate([np.arange(s0,s1) for x in intervals for s0,s1 in zip(x.start,x.stop)])
 	masked_pos = pos[mask[pos]]
-	likelihood_fix_comp = likelihood_fixed_component(gene.tt,masked_pos)
+	if multiTT: likelihood_fix_comp = np.sum([likelihood_fix_comp(x,masked_pos) for x in gene.tt])
+	else: likelihood_fix_comp = likelihood_fixed_component(gene.tt,masked_pos)
+
+	# Update data formats
+	label = config['experimental']['label']
+	if multiTT: 
+		label = np.array(config['experimental']['label'])
+		cov_data = gene.tt
+		scale_factor = np.array(config['experimental']['scale_factor'])
+	else: 
+		label = np.array([label])
+		cov_data = [gene.tt]
+		scale_factor = np.ones(1)
 
 	# Initialize RSS
 	if config['optimizer']['parallel']:
@@ -336,8 +377,8 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 
 		global calc_rss
 		def calc_rss(param):
-			return rss(param,gene.tt,mask,intervals,junctions,calc_tau,config['experimental']['delay'],config['experimental']['label'])
+			return all_scores(param,cov_data,mask,intervals,junctions,calc_tau,scale_factor,label)
 	else:
 		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
-		calc_rss = partial(rss,cov=gene.tt,mask=mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,delay=config['experimental']['delay'],label=config['experimental']['label'])
+		calc_rss = partial(all_scores,cov=cov_data,mask=mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,scale_factor=scale_factor,label=config['experimental']['label'])
 	return gene_prop,bounds,zeroCheck,calc_rss,likelihood_fix_comp

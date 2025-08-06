@@ -112,14 +112,10 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 		return True
 	return zeroCheck
 
-def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],calc_tau:Callable[[np.ndarray],np.ndarray],delay:float,label:float) -> list[float]:
-	# Calculate tau for each position
-	tau = calc_tau(parameters)
+def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],tau:np.ndarray,scale_factor:float,label:float) -> np.ndarray:
+	scores = np.zeros(2)
 
-	cov_rss = 0.0
-	splice_rss = 0.0
-
-	g = parameters[0]
+	g = parameters[0]*scale_factor
 	gj = 1/label
 	epsilon = np.nextafter(np.float64(0),1)
 	for x in intervals:
@@ -137,13 +133,13 @@ def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Int
 			pos = pos[mask[pos]]
 
 			# Model coverage
-			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,delay,label)
+			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,0,label)
 			p[p==0] = epsilon
 	
 			# Calculate log probability
 			# Poisson distribution: prob = (p ** c) * exp(-p) / (c!)
 			# log(prob) ~ c * ln (p) - p
-			cov_rss -= np.sum(cov[pos] * np.log(p) - p)
+			scores[0] -= np.sum(cov[pos] * np.log(p) - p)
 
 	# Iterate over junctions
 	for x in junctions:
@@ -160,16 +156,23 @@ def rss(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Int
 		dr = x.f_dr(local_v,vi,local_c)
 	
 		# Calculate predicted junctional coverage
-		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,delay,label)
+		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,0,label)
 
 		# Calculate log probability
 		# Binomial distribution: prob = (p ** x) * (1 - p) ** (1 - x)
 		#with np.errstate(divide='ignore'):
 		prob = (p**x.status)*((1-p)**(1-x.status))
 		prob[prob==0] = epsilon
-		splice_rss -= np.sum(np.log(prob))
+		scores[1] -= np.sum(np.log(prob))
 
-	return [cov_rss, splice_rss]
+	return scores
+
+def all_scores(parameters:np.ndarray,covs:tuple[np.ndarray,...],mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[tuple[Junction,...],...],calc_tau:Callable[[np.ndarray],np.ndarray],scale_factor:np.ndarray,label:np.ndarray) -> np.ndarray:
+	tau = calc_tau(parameters)
+	total_scores = np.zeros(2)
+	for i in range(len(label)):
+		total_scores += calc_score(parameters,covs[i],mask,intervals,junctions[i],tau,scale_factor[i],label[i])
+	return total_scores
 
 def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -> str:
 	"""
