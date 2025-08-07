@@ -37,7 +37,9 @@ def window_mask_by_func(cov:np.ndarray,threshold:float,window:int,critpoints:lis
 
 def getMask(algorithm:str,gene:GeneData) -> np.ndarray:
 	# Allocate array for mask
-	mask = np.ones(len(gene.tt),dtype=bool)
+	if isinstance(gene.tt,(list,tuple)):
+		mask = np.ones(len(gene.tt[0]),dtype=bool)
+	else: mask = np.ones(len(gene.tt),dtype=bool)
 
 	# Skip empty masks
 	if (algorithm == None) or (algorithm == 'None') or (algorithm == 'none') or (algorithm == ''):

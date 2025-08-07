@@ -128,7 +128,7 @@ def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 def assign_lambdas(gene:GeneData) -> tuple[dict[tuple[int,int],list[tuple[int,int,int]]],list[tuple[int,int,int]],list[tuple[int,int]]]:
 	# Assign lambdas
 	if isinstance(gene.introns,(list,tuple)):
-		introns = [i for x in gene.introns for i in x.keys()]
+		introns = list(set([i for x in gene.introns for i in x.keys()]))
 	else: introns = [i for i in gene.introns.keys()]
 	introns.sort(key=lambda x: (x[1],x[0]))
 	introns = [(i[0],i[1],j) for j,i in enumerate(introns)]
@@ -317,13 +317,13 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],list[float]],float]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
-	multiTT = isinstance(gene.introns,(list,tuple))
 
 	with open(gene_path,'rb') as fb:
 		gene:GeneData = pickle.load(fb)
 	logger.debug('loaded gene')
 
 	# Get parameter bounds
+	multiTT = isinstance(gene.introns,(list,tuple))
 	if multiTT: all_introns = list(set([i for x in gene.introns for i in x.keys()]))
 	else: all_introns = [i for i in gene.introns.keys()]
 	bounds = get_bounds(len(all_introns),len(gene.cps))
@@ -355,7 +355,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	# Calculate fixed component of likelihood
 	pos = np.concatenate([np.arange(s0,s1) for x in intervals for s0,s1 in zip(x.start,x.stop)])
 	masked_pos = pos[mask[pos]]
-	if multiTT: likelihood_fix_comp = np.sum([likelihood_fix_comp(x,masked_pos) for x in gene.tt])
+	if multiTT: likelihood_fix_comp = np.sum([likelihood_fixed_component(x,masked_pos) for x in gene.tt])
 	else: likelihood_fix_comp = likelihood_fixed_component(gene.tt,masked_pos)
 
 	# Update data formats
