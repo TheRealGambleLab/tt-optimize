@@ -352,22 +352,21 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	# Get mask
 	mask = getMask(config['optimizer']['mask'],gene)
 
-	# Calculate fixed component of likelihood
-	pos = np.concatenate([np.arange(s0,s1) for x in intervals for s0,s1 in zip(x.start,x.stop)])
-	masked_pos = pos[mask[pos]]
-	if multiTT: likelihood_fix_comp = np.sum([likelihood_fixed_component(x,masked_pos) for x in gene.tt])
-	else: likelihood_fix_comp = likelihood_fixed_component(gene.tt,masked_pos)
-
 	# Update data formats
 	label = config['experimental']['label']
 	if multiTT: 
 		label = np.array(config['experimental']['label'])
-		cov_data = gene.tt
+		cov_data:list[np.ndarray] = gene.tt
 		scale_factor = np.array(config['experimental']['scale_factor'])
 	else: 
 		label = np.array([label])
-		cov_data = [gene.tt]
+		cov_data:list[np.ndarray] = [gene.tt]
 		scale_factor = np.ones(1)
+
+	# Calculate fixed component of likelihood
+	pos = np.concatenate([np.arange(s0,s1) for x in intervals for s0,s1 in zip(x.start,x.stop)])
+	masked_pos = pos[mask[pos]]
+	likelihood_fix_comp = np.sum([likelihood_fixed_component(x,masked_pos) for x in cov_data])
 
 	# Initialize RSS
 	if config['optimizer']['parallel']:
@@ -380,5 +379,5 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 			return all_scores(param,cov_data,mask,intervals,junctions,calc_tau,scale_factor,label)
 	else:
 		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
-		calc_rss = partial(all_scores,cov=cov_data,mask=mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,scale_factor=scale_factor,label=config['experimental']['label'])
+		calc_rss = partial(all_scores,cov=cov_data,mask=mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,scale_factor=scale_factor,label=label)
 	return gene_prop,bounds,zeroCheck,calc_rss,likelihood_fix_comp
