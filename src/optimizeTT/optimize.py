@@ -167,11 +167,11 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 
 	return scores
 
-def all_scores(parameters:np.ndarray,covs:tuple[np.ndarray,...],mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[tuple[Junction,...],...],calc_tau:Callable[[np.ndarray],np.ndarray],scale_factor:np.ndarray,label:np.ndarray) -> np.ndarray:
+def all_scores(parameters:np.ndarray,cov:tuple[np.ndarray,...],mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[tuple[Junction,...],...],calc_tau:Callable[[np.ndarray],np.ndarray],scale_factor:np.ndarray,label:np.ndarray) -> np.ndarray:
 	tau = calc_tau(parameters)
 	total_scores = np.zeros(2)
 	for i in range(len(label)):
-		total_scores += calc_score(parameters,covs[i],mask,intervals,junctions[i],tau,scale_factor[i],label[i])
+		total_scores += calc_score(parameters,cov[i],mask,intervals,junctions[i],tau,scale_factor[i],label[i])
 	return total_scores
 
 def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -> str:
@@ -183,7 +183,7 @@ def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -
 	param_converg_threshold : threshold for convergance for each parameter
 
 	Returns:
-	String (T if congeverged, X if converged by wide threshold, F if not converged)	
+	String (T if converged, X if converged by wide threshold, F if not converged)	
 	"""
 	temp_parameters = np.transpose(parameters)
 	out_string = ''
