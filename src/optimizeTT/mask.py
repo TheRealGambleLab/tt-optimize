@@ -24,7 +24,7 @@ def mask_by_std(cov:np.ndarray,threshold:float) -> np.ndarray:
 def interval_mask_by_func(cov:np.ndarray,threshold:float,critpoints:list[int],func:Callable[[np.ndarray,float],np.ndarray]) -> np.ndarray:
 	return np.concatenate([func(cov[start:stop],threshold)+start for start,stop in zip(critpoints[:-1],critpoints[1:])])
 
-def window_mask_by_func(cov:np.ndarray,threshold:float,window:int,critpoints:list[int],func:Callable[[np.ndarray,float],np.ndarray]) -> np.ndarray:
+def window_mask_by_func(cov:np.ndarray,threshold:float,window:int|float,critpoints:list[int],func:Callable[[np.ndarray,float],np.ndarray]) -> np.ndarray:
 	# Find new breakpoints
 	breakpoints = []
 	for start,stop in zip(critpoints[:-1],critpoints[1:]):
@@ -59,14 +59,20 @@ def getMask(algorithm:str,gene:GeneData) -> np.ndarray:
 	
 	# Get source of mask
 	if source == 'mask' or source == 'Mask': cov = gene.mask
-	elif source == 'tt' or source == 'TT': cov = gene.tt
+	elif source == 'tt' or source == 'TT': 
+		if isinstance(gene.tt,(list,tuple)): cov = gene.tt[0]
+		else: cov = gene.tt
 	elif source == 'pro' or source == 'PRO': cov = gene.pro
 	else: raise MaskError('invalid mask source')
 
 	# Find critpoints
-	critpoints = list(set([i[0] for i in gene.introns.keys()]+[i[1] for i in gene.introns.keys()]+[i for i in gene.cps]+[len(gene.tt)]))
+	if type(gene.introns) == dict:
+		critpoints = list(set([i[0] for i in gene.introns.keys()]+[i[1] for i in gene.introns.keys()]+[i for i in gene.cps]+[len(gene.tt)]))
+	elif isinstance(gene.introns,(list,tuple)):
+		critpoints = list(set([i[0] for x in gene.introns for i in x.keys()]+[i[1] for x in gene.introns for i in x.keys()]+[i for i in gene.cps]+[len(gene.tt[0])]))
+	else: raise MaskError('invalid intron type')
 	critpoints.sort()
-
+	
 	# Get method for mask
 	if method == 'std' or method == 'stdev':
 		idx = interval_mask_by_func(cov,threshold,critpoints,mask_by_std)

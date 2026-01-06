@@ -13,10 +13,10 @@ from collections import defaultdict
 from formats import OptimizerSolution, GeneData
 
 from .mask import getMask
-from .compiled import tau, likelihood_fixed_component
+from .compiled import likelihood_fixed_component
 from .optimize import Junction, Interval, getZeroChecker, all_scores
 
-def get_bounds(n_introns:int,n_cps:np.ndarray) -> np.ndarray:
+def get_bounds(n_introns:int,n_cps:int) -> np.ndarray:
 	# Assign bounds for coverage, splicing, cleavage, and elongation rate
 	g_bounds = [(10**-5, 10**3)]
 	v_bounds = [(10**-5,10**3) for _ in range(n_introns+n_cps)]
@@ -82,14 +82,13 @@ def get_event_code(introns:list[tuple[int,int,int]],cps:list[tuple[int,int]]) ->
 def find_events(gene:GeneData) -> tuple[list[str],list[str]]:
 	# Get introns
 	if isinstance(gene.introns,(list,tuple)):
-		gene_introns = defaultdict(lambda: ([], []))
+		temp:dict[tuple[int,int], tuple[list,list]] = defaultdict(lambda: ([], []))
 		for x in gene.introns:
 			for i, (a,b) in x.items():
-				gene_introns[i][0].append(a)
-				gene_introns[i][1].append(b)
-		gene_introns = dict(gene_introns)
-		for i, (a,b) in gene_introns.items():
-			gene_introns[i] = (np.concatenate(a),np.concatenate(b))
+				temp[i][0].append(a)
+				temp[i][1].append(b)
+		local_introns = dict(temp)
+		gene_introns = {i:(np.concatenate(a),np.concatenate(b)) for i, (a,b) in local_introns.items()}
 	else: gene_introns = gene.introns
 
 	# Get locations of all critical points (tss, junctions, and cps)
@@ -238,7 +237,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 	return junction_list, zerocheck_list
 
-def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
+def initialize_gene(function_dir:Path,gene:GeneData,weight:str|None=None) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
 	# Add function to path
 	sys.path.append(str(function_dir.resolve()))
 
@@ -284,12 +283,12 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 				local_jct.extend(jct)
 			junctions.append(tuple(local_jct))
 	else:
-		junctions:list[Junction] = []
+		local_jct:list[Junction] = []
 		for i,(pos,status) in gene.introns.items():
 			jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
 			zero_checkers.extend(z)
-			junctions.extend(jct)
-		junctions = [tuple(junctions)]
+			local_jct.extend(jct)
+		junctions = [tuple(local_jct)]
 	"""
 	# Calculate weights
 	if weight == 'cov':
@@ -314,7 +313,7 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str=None) -> tuple[tu
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
-def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],list[float]],float]:
+def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],np.ndarray],float]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
 
@@ -323,8 +322,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	logger.debug('loaded gene')
 
 	# Get parameter bounds
-	multiTT = isinstance(gene.introns,(list,tuple))
-	if multiTT: all_introns = list(set([i for x in gene.introns for i in x.keys()]))
+	if isinstance(gene.introns,(list,tuple)): all_introns = list(set([i for x in gene.introns for i in x.keys()]))
 	else: all_introns = [i for i in gene.introns.keys()]
 	bounds = get_bounds(len(all_introns),len(gene.cps))
 	logger.debug('loaded bounds')
@@ -354,7 +352,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 
 	# Update data formats
 	label = config['experimental']['label']
-	if multiTT: 
+	if isinstance(gene.tt,(list,tuple)): 
 		label = np.array(config['experimental']['label'])
 		cov_data:list[np.ndarray] = gene.tt
 		scale_factor = np.array(config['experimental']['scale_factor'])
@@ -370,14 +368,9 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 
 	# Initialize RSS
 	if config['optimizer']['parallel']:
-		global calc_tau
-		def calc_tau(param):
-			return tau(param,gene.pro,cleave)
-
 		global calc_rss
-		def calc_rss(param):
-			return all_scores(param,cov_data,mask,intervals,junctions,calc_tau,scale_factor,label)
+		def calc_rss(param:np.ndarray) -> np.ndarray:
+			return all_scores(param,tuple(cov_data),mask,intervals,junctions,gene.pro,cleave,scale_factor,label)
 	else:
-		calc_tau = partial(tau,pro=gene.pro,cleave=cleave)
-		calc_rss = partial(all_scores,cov=cov_data,mask=mask,intervals=intervals,junctions=junctions,calc_tau=calc_tau,scale_factor=scale_factor,label=label)
+		calc_rss:Callable[[np.ndarray],np.ndarray] = partial(all_scores,cov=tuple(cov_data),mask=mask,intervals=intervals,junctions=junctions,pro=gene.pro,cleave=cleave,scale_factor=scale_factor,label=label)
 	return gene_prop,bounds,zeroCheck,calc_rss,likelihood_fix_comp

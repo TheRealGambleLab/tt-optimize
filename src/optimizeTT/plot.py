@@ -16,6 +16,8 @@ matplotlib.use('Agg')  # Set the rendering backend to 'Agg'
 def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 	# Assume path is a pathlib Path.
 	param.concat()
+	if type(param.parameters) != np.ndarray:
+		raise Exception('ParameterEvolution.parameters is not a numpy array after concatenation')
 	parameter_names = ['g'] + [f'v{i}' for i in range(len(param.parameters[0,:])-2)] + ['p']
 	counter = -1
 	for i,x in enumerate(parameter_names):
@@ -36,7 +38,7 @@ def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
 
 	# Plot Likelihood
 	plt.figure()
-	plt.ylim(min(param.scores)),min(param.scores[param.gen == 0])
+	plt.ylim(min(param.scores),min(param.scores[param.gen == 0]))
 	plt.plot(param.gen,param.scores,'.',markersize=1)
 	plt.xlabel('generation')
 	plt.ylabel('-log(likelihood)')
@@ -156,6 +158,8 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 		axs[1].plot(np.arange(len(model)),model,color='k',linewidth=0.8)
 	
 	# Create labels
+	if type(gene.introns) != dict:
+		raise Exception('gene.introns is not a dict')
 	introns = [i for i in gene.introns.keys()]
 	exon_weight_intervals = get_weight_intervals(introns,gene.cps)
 	
@@ -196,6 +200,8 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 	plt.close()
 
 def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int,offset:int,pro_normalize:bool=False,resolution:int=400):
+	if type(gene.introns) != dict:
+		raise Exception('gene.introns is not a dict')
 	num_plots = len([i for i in gene.introns.keys()])
 	num_rows = 2
 	num_cols = (num_plots + num_rows - 1) // num_rows

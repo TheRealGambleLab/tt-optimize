@@ -4,13 +4,14 @@ import logging
 import numpy as np
 import multiprocessing as mp
 
+from typing import cast
 from pathlib import Path
 from typing import Callable
 from dataclasses import dataclass
 
 from formats import OptimizerSolution, OptimizerPopulation
 
-from .compiled import differential_evo_core
+from .compiled import differential_evo_core, tau
 
 @dataclass
 class Junction:
@@ -46,9 +47,11 @@ class ParameterEvolution:
 		self.parameters = [np.copy(parameters)]
 	def addGen(self,parameters,generation,scores):
 		n_population = len(parameters)
-		self.gen.append(np.zeros(n_population)+generation)
-		self.scores.append(np.copy(scores))
-		self.parameters.append(np.copy(parameters))
+		if type(self.gen) == list and type(self.scores) == list and type(self.parameters) == list:
+			self.gen.append(np.zeros(n_population)+generation)
+			self.scores.append(np.copy(scores))
+			self.parameters.append(np.copy(parameters))
+		else: raise Exception('Cannot add generation to concatenated ParameterEvolution')
 	def concat(self):
 		self.gen = np.concatenate(self.gen)
 		self.scores = np.concatenate(self.scores)
@@ -167,11 +170,11 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 
 	return scores
 
-def all_scores(parameters:np.ndarray,cov:tuple[np.ndarray,...],mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[tuple[Junction,...],...],calc_tau:Callable[[np.ndarray],np.ndarray],scale_factor:np.ndarray,label:np.ndarray) -> np.ndarray:
-	tau = calc_tau(parameters)
+def all_scores(parameters:np.ndarray,cov:tuple[np.ndarray,...],mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[tuple[Junction,...],...],pro:np.ndarray,cleave:np.ndarray,scale_factor:np.ndarray,label:np.ndarray) -> np.ndarray:
+	tt = tau(parameters,pro,cleave)
 	total_scores = np.zeros(2)
 	for i in range(len(label)):
-		total_scores += calc_score(parameters,cov[i],mask,intervals,junctions[i],tau,scale_factor[i],label[i])
+		total_scores += calc_score(parameters,cov[i],mask,intervals,junctions[i],tt,scale_factor[i],label[i])
 	return total_scores
 
 def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -> str:
@@ -201,7 +204,7 @@ def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -
 			else: out_string += 'F'
 	return out_string
 
-def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss:Callable[[np.ndarray],list[float]],config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
+def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss:Callable[[np.ndarray],np.ndarray],config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
 	logger = logging.getLogger('__main__')
 
 	# Check if previous round concluded
@@ -222,7 +225,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 
 		# Get initial seed
 		if isinstance(config['optimizer']['seed'],int) and not isinstance(config['optimizer']['seed'],bool): seed = config['optimizer']['seed']
-		else: seed = np.random.SeedSequence().entropy
+		else: seed = cast(int,np.random.SeedSequence().entropy)
 		logger.info(f"seed:\t{seed}")
 
 		# Initalize random number generator
