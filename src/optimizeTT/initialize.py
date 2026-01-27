@@ -6,7 +6,6 @@ import numpy as np
 from pathlib import Path
 from copy import deepcopy
 from typing import Callable
-from functools import partial
 from importlib import import_module
 from collections import defaultdict
 
@@ -14,7 +13,7 @@ from formats import OptimizerSolution, GeneData
 
 from .mask import getMask
 from .compiled import likelihood_fixed_component
-from .optimize import Junction, Interval, getZeroChecker, all_scores
+from .optimize import Junction, Interval, RssProperties, getZeroChecker, all_scores
 
 def get_bounds(n_introns:int,n_cps:int) -> np.ndarray:
 	# Assign bounds for coverage, splicing, cleavage, and elongation rate
@@ -313,7 +312,7 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str|None=None) -> tup
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
-def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],Callable[[np.ndarray],np.ndarray],float]:
+def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],RssProperties,float]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
 
@@ -366,11 +365,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	masked_pos = pos[mask[pos]]
 	likelihood_fix_comp = np.sum([likelihood_fixed_component(x,masked_pos) for x in cov_data])
 
-	# Initialize RSS
-	if config['optimizer']['parallel']:
-		global calc_rss
-		def calc_rss(param:np.ndarray) -> np.ndarray:
-			return all_scores(param,tuple(cov_data),mask,intervals,junctions,gene.pro,cleave,scale_factor,label)
-	else:
-		calc_rss:Callable[[np.ndarray],np.ndarray] = partial(all_scores,cov=tuple(cov_data),mask=mask,intervals=intervals,junctions=junctions,pro=gene.pro,cleave=cleave,scale_factor=scale_factor,label=label)
-	return gene_prop,bounds,zeroCheck,calc_rss,likelihood_fix_comp
+	# Initialize RSS properties
+	prop = RssProperties(intervals,junctions,mask,tuple(cov_data),gene.pro,cleave,scale_factor,label)
+
+	return gene_prop,bounds,zeroCheck,prop,likelihood_fix_comp

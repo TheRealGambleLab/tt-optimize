@@ -1,13 +1,12 @@
-import sys
 import pickle
 import logging
 import numpy as np
 import multiprocessing as mp
 
-from typing import cast
 from pathlib import Path
-from typing import Callable
+from functools import partial
 from dataclasses import dataclass
+from typing import Callable, cast
 
 from formats import OptimizerSolution, OptimizerPopulation
 
@@ -38,6 +37,17 @@ class Interval:
 	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate coverage (pos,tau,critNT,G,v,VI,DR,offset,label)
 	weight: float # multiplier for rss calculations
 	name: str # Event code used
+
+@dataclass
+class RssProperties:
+	intervals: tuple[Interval,...]
+	junctions: tuple[tuple[Junction,...],...]
+	mask: np.ndarray
+	cov: tuple[np.ndarray,...]
+	pro: np.ndarray
+	cleave: np.ndarray
+	scale_factor: np.ndarray
+	label: np.ndarray
 
 class ParameterEvolution:
 	def __init__(self,parameters,scores):
@@ -170,12 +180,24 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 
 	return scores
 
-def all_scores(parameters:np.ndarray,cov:tuple[np.ndarray,...],mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[tuple[Junction,...],...],pro:np.ndarray,cleave:np.ndarray,scale_factor:np.ndarray,label:np.ndarray) -> np.ndarray:
-	tt = tau(parameters,pro,cleave)
+def all_scores(parameters:np.ndarray,prop:RssProperties) -> np.ndarray:
+	tt = tau(parameters,prop.pro,prop.cleave)
 	total_scores = np.zeros(2)
-	for i in range(len(label)):
-		total_scores += calc_score(parameters,cov[i],mask,intervals,junctions[i],tt,scale_factor[i],label[i])
+	for i in range(len(prop.label)):
+		total_scores += calc_score(parameters,prop.cov[i],prop.mask,prop.intervals,prop.junctions[i],tt,prop.scale_factor[i],prop.label[i])
 	return total_scores
+
+_rss_properties: RssProperties | None = None
+
+def worker_init(prop:RssProperties):
+	global _rss_properties
+	_rss_properties = prop
+
+def worker_rss(parameters:np.ndarray) -> np.ndarray:
+	global _rss_properties
+	if _rss_properties is None:
+		raise Exception('RSS properties not initialized in worker')
+	return all_scores(parameters,_rss_properties)
 
 def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -> str:
 	"""
@@ -204,13 +226,16 @@ def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -
 			else: out_string += 'F'
 	return out_string
 
-def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss:Callable[[np.ndarray],np.ndarray],config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
+def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss_prop:RssProperties,config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
 	logger = logging.getLogger('__main__')
 
-	# Check if previous round concluded
+	# Initialize functions
 	m = config['optimizer']['multiplier']
 	use_multiplier = isinstance(m,(float,int))
-	if config['optimizer']['parallel']: pool = mp.Pool()
+	if config['optimizer']['parallel']: pool = mp.Pool(initargs=(rss_prop,),initializer=worker_init)
+	rss = partial(all_scores,prop=rss_prop)
+
+	# Check if previous round concluded
 	try:
 		with open(optimizer_population_path,'rb') as fb:
 			optimizer_file:OptimizerPopulation = pickle.load(fb)
@@ -239,7 +264,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		# Calculate first scores
 		scores = np.ones(len(parameters))*np.inf
 		if config['optimizer']['parallel']:
-			for i,s in enumerate(pool.map(rss,parameters)):
+			for i,s in enumerate(pool.map(worker_rss,parameters)):
 				scores[i] = np.sum(s)
 		else:
 			for i in range(len(parameters)):
@@ -269,7 +294,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		# Calculate new RSS
 		scores = np.ones(len(parameters))*np.inf
 		if config['optimizer']['parallel']:
-			for j,s in enumerate(pool.map(rss,parameters)):
+			for j,s in enumerate(pool.map(worker_rss,parameters)):
 				scores[j] = np.sum(s)
 		else:
 			for j in range(len(parameters)):
