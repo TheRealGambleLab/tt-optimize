@@ -106,13 +106,13 @@ def get_weight_intervals(introns:list[tuple[int,int]],txend:np.ndarray) -> list[
 	output = intervals_intronic+intervals_alternative+intervals_exonic
 	return output
 
-def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int=0,offset:int=5,show_introns:bool=True,bin_size:int=100,resolution:int=400):
+def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,delay:int=0,offset:int=5,show_introns:bool=True,bin_size:int=100,resolution:int=400):
 	# Create figure axis
 	fig, axs = plt.subplots(3,1,sharex=True,figsize=(10,4))
 
 	# Organize bins
-	bin_count = len(gene.tt) // bin_size
-	n = np.array_split(np.arange(len(gene.tt)),bin_count)
+	bin_count = len(gene.pro) // bin_size
+	n = np.array_split(np.arange(len(gene.pro)),bin_count)
 	x = np.array([np.min(i) for i in n])
 
 	# Plot PROseq
@@ -121,7 +121,8 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 	axs[0].set_ylabel('total pro')
 
 	# Plot TTseq
-	y_tt = np.array([np.average(gene.tt[i]) for i in n])
+	if isinstance(gene.tt,list): y_tt = np.array([np.average(gene.tt[0][i]) for i in n])
+	else :y_tt = np.array([np.average(gene.tt[i]) for i in n])
 	axs[1].bar(x,y_tt,bin_size, align='edge')
 	axs[1].set_ylabel('avg tt')
 
@@ -132,19 +133,27 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 		axs[i].tick_params(axis='both', which='both', length=0)
 
 	# Model coverage
-	if len(parameters) > 0:
+	if isinstance(parameters, dict): parameter_dict = parameters
+	else: parameter_dict = {"": parameters}
+	show_model_labels = len(parameter_dict) > 1
+	default_colors = plt.rcParams["axes.prop_cycle"].by_key().get("color", [])
+	if len(default_colors) > 1: model_colors = default_colors[1:]
+	elif len(default_colors) == 1: model_colors = default_colors
+	else: model_colors = ["k"]
+
+	for idx,(ll,p) in enumerate(parameter_dict.items()):
 		intervals,junctions,zero_checkers,cleave = initialize_gene(function_path,gene)
 		
 		# Calculate positional tau
-		t = tau(parameters,gene.pro,cleave)		
+		t = tau(p,gene.pro,cleave)		
 
 		# Allocate array for model
-		model = np.zeros(len(gene.tt))
+		model = np.zeros(len(gene.pro))
 
-		g = parameters[0]
+		g = p[0]
 		for x in intervals:
 			# Get local variables
-			local_v = parameters[x.v]
+			local_v = p[x.v]
 			local_c = t[x.critical]
 
 			# Calculate precomputed variables
@@ -155,12 +164,14 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 			for s0,s1 in zip(x.start,x.stop):
 				# Model coverage
 				model[s0:s1] = x.f_cov(np.arange(s0,s1),t,x.critical,g,local_v,vi,dr,delay,offset)
-		axs[1].plot(np.arange(len(model)),model,color='k',linewidth=0.8)
+		plot_label = ll if show_model_labels else None
+		axs[1].plot(np.arange(len(model)),model,linewidth=0.8,label=plot_label,color=model_colors[idx % len(model_colors)])
+	if show_model_labels:
+		axs[1].legend()
 	
 	# Create labels
-	if type(gene.introns) != dict:
-		raise Exception('gene.introns is not a dict')
-	introns = [i for i in gene.introns.keys()]
+	if isinstance(gene.introns,list): introns = [i for i in gene.introns[0].keys()]
+	else: introns = [i for i in gene.introns.keys()]
 	exon_weight_intervals = get_weight_intervals(introns,gene.cps)
 	
 	for x in exon_weight_intervals:
@@ -199,10 +210,11 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_pat
 	plt.savefig(out_path,dpi=resolution)
 	plt.close()
 
-def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_path:Path,delay:int,offset:int,pro_normalize:bool=False,resolution:int=400):
-	if type(gene.introns) != dict:
-		raise Exception('gene.introns is not a dict')
-	num_plots = len([i for i in gene.introns.keys()])
+def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,delay:int,offset:int,pro_normalize:bool=False,resolution:int=400):
+	if isinstance(gene.introns,list): introns = gene.introns[0]
+	else: introns = gene.introns
+
+	num_plots = len([i for i in introns.keys()])
 	num_rows = 2
 	num_cols = (num_plots + num_rows - 1) // num_rows
 
@@ -214,7 +226,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 		axes = axes.reshape((num_rows, num_cols))  # Convert to 2D array even if it's 1D
 
 	# Plot state coverage
-	for n_plot,(intron,(positions,status)) in enumerate(gene.introns.items()):
+	for n_plot,(intron,(positions,status)) in enumerate(introns.items()):
 		
 		# Switch positions to proseq
 		if pro_normalize: adjusted_positions = gene.pro[positions]
@@ -239,13 +251,23 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 		else: ax.set_xlabel('Distance from TSS')
 		ax.set_ylabel('Fractional Splicing Status')
 
-	if len(parameters) != 0:
-		# Set up shared parameters
-		grouped_introns, basic, cleave = assign_lambdas(gene)
-		time2nt = tau(parameters,gene.pro,np.array(cleave))
+	if isinstance(parameters, dict):
+		parameter_dict = parameters
+	else:
+		parameter_dict = {"": parameters}
+	show_model_labels = len(parameter_dict) > 1
+	default_colors = plt.rcParams["axes.prop_cycle"].by_key().get("color", [])
+	if len(default_colors) > 1: model_colors = default_colors[1:]
+	elif len(default_colors) == 1: model_colors = default_colors
+	else: model_colors = ["k"]
 
-		# Import junctions
-		for n_plot,(intron,(positions,_)) in enumerate(gene.introns.items()):
+	# Set up shared parameters
+	grouped_introns, basic, cleave = assign_lambdas(gene)
+
+	# Import junctions
+	for idx, (ll, param) in enumerate(parameter_dict.items()):
+		time2nt = tau(param,gene.pro,np.array(cleave))
+		for n_plot,(intron,(positions,_)) in enumerate(introns.items()):
 			# Get positions to model
 			pos = np.arange(intron[1],max(positions)+1)
 			predicted = np.zeros(len(pos))*np.nan
@@ -256,7 +278,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 			# Solve for status
 			for jct in junctions:
 				# Get local variables
-				local_v = parameters[jct.v]
+				local_v = param[jct.v]
 				local_c = time2nt[jct.critical]
 
 				# Calculate precomputed variables
@@ -278,7 +300,13 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 			row = n_plot // num_cols
 			col = n_plot % num_cols
 			ax = axes[row, col]
-			ax.plot(adjusted_positions,predicted,color='k')
+			plot_label = ll if show_model_labels else None
+			ax.plot(adjusted_positions,predicted,label=plot_label,color=model_colors[idx % len(model_colors)])
+	if show_model_labels:
+		for n_plot in range(num_plots):
+			row = n_plot // num_cols
+			col = n_plot % num_cols
+			axes[row, col].legend()
 
 	# Remove any empty subplots
 	for i in range(num_plots, num_rows * num_cols):
@@ -289,4 +317,3 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray,function_p
 	plt.tight_layout()
 	plt.savefig(out_path,dpi=resolution)
 	plt.close()
-	
