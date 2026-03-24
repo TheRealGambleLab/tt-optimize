@@ -220,10 +220,10 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = getattr(mod,jct_str)
 
 		# Get local v index
-		local_v = np.sort([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
+		local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
 
 		# Get local crticical point index
-		local_c = np.sort([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
+		local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
 		
 		# Add junction to junction list
 		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,1.0,event_code))
