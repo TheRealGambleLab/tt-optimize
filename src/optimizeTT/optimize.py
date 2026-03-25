@@ -22,7 +22,7 @@ class Junction:
 	v: np.ndarray # index of v in parameter array for use in this interval
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
-	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate splicing status
+	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] # Function to calculate splicing status
 	weight: float # multiplier for rss calculations
 	name:str # Event code used
 
@@ -34,7 +34,7 @@ class Interval:
 	v: np.ndarray # index of v in parameter array for use in this interval
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
-	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] # Function to calculate coverage (pos,tau,critNT,G,v,VI,DR,offset,label)
+	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] # Function to calculate coverage (pos,tau,critNT,G,v,VI,DR,label)
 	weight: float # multiplier for rss calculations
 	name: str # Event code used
 
@@ -146,7 +146,7 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 			pos = pos[mask[pos]]
 
 			# Model coverage
-			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,0,label)
+			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,label)
 			p[p==0] = epsilon
 	
 			# Calculate log probability
@@ -169,7 +169,7 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 		dr = x.f_dr(local_v,vi,local_c)
 	
 		# Calculate predicted junctional coverage
-		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,0,label)
+		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,label)
 
 		# Calculate log probability
 		# Binomial distribution: prob = (p ** x) * (1 - p) ** (1 - x)

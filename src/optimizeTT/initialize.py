@@ -163,7 +163,7 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 	f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 	f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-	f_cov:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = mod.coverage
+	f_cov:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] = mod.coverage
 	
 	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,1.0,event_code), (f_z,local_v)
 
@@ -217,7 +217,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,float],np.ndarray] = getattr(mod,jct_str)
+		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] = getattr(mod,jct_str)
 
 		# Get local v index
 		local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1

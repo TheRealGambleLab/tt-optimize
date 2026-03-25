@@ -106,7 +106,7 @@ def get_weight_intervals(introns:list[tuple[int,int]],txend:np.ndarray) -> list[
 	output = intervals_intronic+intervals_alternative+intervals_exonic
 	return output
 
-def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,delay:int=0,offset:int=5,show_introns:bool=True,bin_size:int=100,resolution:int=400):
+def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,offset:int=5,show_introns:bool=True,bin_size:int=100,resolution:int=400):
 	# Create figure axis
 	fig, axs = plt.subplots(3,1,sharex=True,figsize=(10,4))
 
@@ -163,7 +163,7 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.
 			# Iterate over windows in interval
 			for s0,s1 in zip(x.start,x.stop):
 				# Model coverage
-				model[s0:s1] = x.f_cov(np.arange(s0,s1),t,x.critical,g,local_v,vi,dr,delay,offset)
+				model[s0:s1] = x.f_cov(np.arange(s0,s1),t,x.critical,g,local_v,vi,dr,offset)
 		plot_label = ll if show_model_labels else None
 		axs[1].plot(np.arange(len(model)),model,linewidth=0.8,label=plot_label,color=model_colors[idx % len(model_colors)])
 	if show_model_labels:
@@ -210,7 +210,7 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.
 	plt.savefig(out_path,dpi=resolution)
 	plt.close()
 
-def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,delay:int,offset:int,pro_normalize:bool=False,resolution:int=400):
+def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,offset:int,pro_normalize:bool=False,resolution:int=400):
 	if isinstance(gene.introns,list): introns = gene.introns[0]
 	else: introns = gene.introns
 
@@ -287,7 +287,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,n
 				gj = 1/offset
 
 				# Calculate predicted junctional coverage
-				x = jct.f_jct(jct.final,time2nt,jct.critical,gj,local_v,vi,dr,delay,offset)
+				x = jct.f_jct(jct.final,time2nt,jct.critical,gj,local_v,vi,dr,offset)
 
 				# Assign to predicted
 				predicted[jct.final-intron[1]] = x
