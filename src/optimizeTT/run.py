@@ -43,17 +43,11 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 		return solution
 
 	# Initialize gene
-	gene_prop_dict,bounds,zeroCheck,rss_prop,likelihood_fixed_comp = initialize(temp_dir/f"{gene_name}.gene",config)
+	gene_prop_dict,bounds,zeroCheck,rss_prop = initialize(temp_dir/f"{gene_name}.gene",config)
 
 	# Run optimizer
 	optimizer_population_path = temp_dir/f"{gene_name}_{run_name}.obj"
 	solution,parameter_tracker = optimize(optimizer_population_path,gene_prop_dict,bounds,zeroCheck,rss_prop,config)
-	
-	# Add fixed component to scores
-	if type(solution.scores) == np.ndarray or type(solution.scores) == list: solution.scores[0] += likelihood_fixed_comp # First score is from coverage
-	elif type(solution.scores) == float: solution.scores += likelihood_fixed_comp 
-	else: raise Exception ('unknown score type')
-	for s in parameter_tracker.scores: s += likelihood_fixed_comp # List of numpy arrays
 
 	# Save output
 	with open(gene_out_path,'wb') as fb: pickle.dump(solution,fb)

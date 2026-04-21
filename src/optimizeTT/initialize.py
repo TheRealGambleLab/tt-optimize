@@ -11,8 +11,7 @@ from formats import OptimizerSolution, GeneData
 from formats.events import overlap, get_event_code
 
 from .mask import getMask
-from .compiled import likelihood_fixed_component
-from .optimize import Junction, Interval, RssProperties, getZeroChecker, all_scores
+from .optimize import Junction, Interval, RssProperties, getZeroChecker
 
 def get_bounds(n_introns:int,n_cps:int) -> np.ndarray:
 	# Assign bounds for coverage, splicing, cleavage, and elongation rate
@@ -211,7 +210,7 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str|None=None) -> tup
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
-def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],RssProperties,float]:
+def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray,Callable[[np.ndarray],bool],RssProperties]:
 	### Read gene data to initialize optimizer
 	logger = logging.getLogger()
 
@@ -259,12 +258,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 		cov_data:list[np.ndarray] = [gene.tt]
 		scale_factor = np.ones(1)
 
-	# Calculate fixed component of likelihood
-	pos = np.concatenate([np.arange(s0,s1) for x in intervals for s0,s1 in zip(x.start,x.stop)])
-	masked_pos = pos[mask[pos]]
-	likelihood_fix_comp = np.sum([likelihood_fixed_component(x,masked_pos) for x in cov_data])
-
 	# Initialize RSS properties
 	prop = RssProperties(intervals,junctions,mask,tuple(cov_data),gene.pro,cleave,scale_factor,label)
 
-	return gene_prop,bounds,zeroCheck,prop,likelihood_fix_comp
+	return gene_prop,bounds,zeroCheck,prop

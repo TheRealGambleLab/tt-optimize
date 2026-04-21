@@ -5,12 +5,12 @@ import multiprocessing as mp
 
 from pathlib import Path
 from functools import partial
-from dataclasses import dataclass
 from typing import Callable, cast
+from dataclasses import dataclass, field
 
 from formats import OptimizerSolution, OptimizerPopulation
 
-from .compiled import differential_evo_core, tau
+from .compiled import differential_evo_core, tau, likelihood_fixed_component
 
 @dataclass
 class Junction:
@@ -48,6 +48,10 @@ class RssProperties:
 	cleave: np.ndarray
 	scale_factor: np.ndarray
 	label: np.ndarray
+	fixed: float = field(init=False)
+
+	def __post_init__(self) -> None:
+		self.fixed = np.sum([likelihood_fixed_component(x,self.mask) for x in self.cov])
 
 class ParameterEvolution:
 	def __init__(self,parameters,scores):
@@ -185,6 +189,7 @@ def all_scores(parameters:np.ndarray,prop:RssProperties) -> np.ndarray:
 	total_scores = np.zeros(2)
 	for i in range(len(prop.label)):
 		total_scores += calc_score(parameters,prop.cov[i],prop.mask,prop.intervals,prop.junctions[i],tt,prop.scale_factor[i],prop.label[i])
+	total_scores[0] += prop.fixed
 	return total_scores
 
 _rss_properties: RssProperties | None = None
