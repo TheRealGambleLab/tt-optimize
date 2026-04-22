@@ -3,7 +3,6 @@ import time
 import yaml
 import pickle
 import logging
-import numpy as np
 
 from pathlib import Path
 
@@ -29,6 +28,7 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 	main_dir = Path(config['output']['directory'])
 	temp_dir = main_dir/'temp'
 	out_dir = main_dir/'out'
+	out_dir.mkdir(exist_ok=True)
 	if config['output']['debug']: logger.setLevel('DEBUG')
 
 	# Check if output of job already exists
@@ -53,7 +53,7 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 	with open(gene_out_path,'wb') as fb: pickle.dump(solution,fb)
 	logger.debug('Saved output')
 
-	if config['output']['converge_plot']:
+	if config['output']['converge_plot'] and config['optimizer']['track_evolution']:
 		from .plot import evolutionPlot
 
 		plot_path = out_dir/f"{gene_name}_{run_name}"
@@ -67,8 +67,8 @@ def optimizeGene(config_path:Path,gene_name:str,run_name:int) -> OptimizerSoluti
 		plot_path.mkdir(parents=True,exist_ok=True)
 		with open(temp_dir/f"{gene_name}.gene",'rb') as file:
 			gene = pickle.load(file)
-		junctional_plot(gene,plot_path/'jct.png',solution.parameters,Path(config['files']['function_directory']),config['experimental']['delay'],config['experimental']['label'])
-		coverage_plot(gene,plot_path/'cov.png',solution.parameters,Path(config['files']['function_directory']),config['experimental']['delay'],config['experimental']['label'])
+		junctional_plot(gene,plot_path/'jct.png',solution.parameters,Path(config['files']['function_directory']),config['experimental']['label'])
+		coverage_plot(gene,plot_path/'cov.png',solution.parameters,Path(config['files']['function_directory']),config['experimental']['label'])
 
 	# Delete Optimizer Save-states
 	Path(optimizer_population_path).unlink(missing_ok=True)

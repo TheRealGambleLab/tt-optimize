@@ -23,7 +23,6 @@ class Junction:
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
 	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] # Function to calculate splicing status
-	weight: float # multiplier for rss calculations
 	name:str # Event code used
 
 @dataclass
@@ -35,7 +34,6 @@ class Interval:
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
 	f_cov: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] # Function to calculate coverage (pos,tau,critNT,G,v,VI,DR,label)
-	weight: float # multiplier for rss calculations
 	name: str # Event code used
 
 @dataclass
@@ -92,9 +90,9 @@ def basicDiffEvo(input_population:np.ndarray,mutation:float,crossover:float,inpu
 		count = 0
 		while invalid:
 			a,b,c = i,i,i
-			while a == i: a = rng.integers(0,pop_count-1)
-			while b == i or b == a: b = rng.integers(0,pop_count-1)
-			while c == i or c == b or c == a: c = rng.integers(0,pop_count-1)
+			while a == i: a = rng.integers(0,pop_count)
+			while b == i or b == a: b = rng.integers(0,pop_count)
+			while c == i or c == b or c == a: c = rng.integers(0,pop_count)
 
 			cr = np.arange(n_param)[np.array([x < crossover for x in rng.uniform(size=n_param)])]
 			temp = differential_evo_core(np.copy(population[i]),population[a],population[b],population[c],mutation,cr,bounds)
@@ -108,7 +106,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 	# Get array of cleavage rate indexes and maximum counts
 	cleave_idx = cleave[:,1]+1
 	cleave_start = min(cleave[:,0])
-	pro_count = np.array([np.sum(pro[cleave[i,0]:cleave[i+1,0]]) for i in range(len(cleave[:,0])-1)] + [np.sum(pro[cleave[-1,0]:-1])])
+	pro_count = np.array([np.sum(pro[cleave[i,0]:cleave[i+1,0]]) for i in range(len(cleave[:,0])-1)] + [np.sum(pro[cleave[-1,0]:])])
 	
 	# Define zerocheck function
 	def zeroCheck(parameters:np.ndarray) -> bool:
@@ -161,8 +159,7 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 	# Iterate over junctions
 	for x in junctions:
 		# Skip unused junctions:
-		if x.weight == 0: continue
-		elif len(x.final) == 0: continue
+		if len(x.final) == 0: continue
 
 		# Get local variables
 		local_v = parameters[x.v]
@@ -234,10 +231,29 @@ def convergeStatus(parameters:np.ndarray,param_converge_threshold:list[float]) -
 def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:np.ndarray,zeroCheck:Callable[[np.ndarray],bool],rss_prop:RssProperties,config:dict) -> tuple[OptimizerSolution,ParameterEvolution]:
 	logger = logging.getLogger('__main__')
 
+	# Gather optimization properties
+	pop_size:int = config['optimizer']['pop_size']
+	max_iter:int = config['optimizer']['max_iter']
+	min_iter:int = config['optimizer']['min_iter']
+	min_score:int = config['optimizer']['min_score']
+	parallel_task:bool = config['optimizer']['parallel']
+	track_evolution:bool = config['optimizer']['track_evolution']
+	crossover:float = config['optimizer']['cr']
+	mutation_lower:float = config['optimizer']['mutation'][0]
+	mutation_upper:float = config['optimizer']['mutation'][1]
+	save_state:int = config['optimizer']['save_state']
+
+	# Perform basic logic checks
+	if pop_size < 4: raise Exception('Invalid pop_size')
+	if max_iter < 1: raise Exception('Invalid max_iter')
+	if min_iter >= max_iter: raise Exception('Invalid min_iter and max_iter')
+	if min_score <= 0: raise Exception('Invalid min_score')
+	if crossover < 0 or crossover > 1: raise Exception('Invalid crossover rate')
+	if mutation_lower < 0: raise Exception('Invalid mutation rate')
+	if mutation_lower > mutation_upper: raise Exception('Invalid mutation rate')
+
 	# Initialize functions
-	m = config['optimizer']['multiplier']
-	use_multiplier = isinstance(m,(float,int))
-	if config['optimizer']['parallel']: pool = mp.Pool(initargs=(rss_prop,),initializer=worker_init)
+	if parallel_task: pool = mp.Pool(initargs=(rss_prop,),initializer=worker_init)
 	rss = partial(all_scores,prop=rss_prop)
 
 	# Check if previous round concluded
@@ -250,6 +266,10 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		parameters:np.ndarray = optimizer_file.parameters
 		rng:np.random.Generator = optimizer_file.rng
 		logger.debug(f"load population at gen {init_gen}")
+		if track_evolution:
+			logger.warning('Optimization closed unexpectedly. Population plots will be incomplete.')
+		init_gen += 1
+		i = init_gen
 	except (FileNotFoundError, PermissionError, TimeoutError, EOFError, pickle.UnpicklingError, ImportError, TypeError, AttributeError):
 		init_gen = 0
 
@@ -262,13 +282,12 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		rng = np.random.default_rng(seed)
 
 		# Get first guess
-		parameters = np.array([generateGuess(bounds,zeroCheck,rng) for _ in range(config['optimizer']['pop_size'])])
-		if use_multiplier: parameters[:,-1] = 1 / (m * parameters[:,0])
+		parameters = np.array([generateGuess(bounds,zeroCheck,rng) for _ in range(pop_size)])
 		logger.debug('built initial population')
 
 		# Calculate first scores
 		scores = np.ones(len(parameters))*np.inf
-		if config['optimizer']['parallel']:
+		if parallel_task:
 			for i,s in enumerate(pool.map(worker_rss,parameters)):
 				scores[i] = np.sum(s)
 		else:
@@ -282,23 +301,22 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 	scores_sorted = scores[idx]
 	init_score = scores_sorted[0]
 
-	if config['optimizer']['track_evolution']:
+	if track_evolution:
 		parameter_tracker = ParameterEvolution(parameters_sorted,scores_sorted)
 
 	# Generation Loop
-	for i in range(init_gen,config['optimizer']['max_iter']):
+	for i in range(init_gen,max_iter):
 		# Check for exit condition
-		if (i > config['optimizer']['min_iter']) and ((max(scores_sorted) - min(scores_sorted)) < config['optimizer']['min_score']):
+		if (i > min_iter) and ((max(scores_sorted) - min(scores_sorted)) < min_score):
 			break
 
 		# Mutate based on scores
-		f = rng.uniform(config['optimizer']['mutation'][0],config['optimizer']['mutation'][1])
-		parameters = basicDiffEvo(parameters,f,config['optimizer']['cr'],bounds,zeroCheck,rng)
-		if use_multiplier: parameters[:,-1] = 1 / (m * parameters[:,0])
+		f = rng.uniform(mutation_lower,mutation_upper)
+		parameters = basicDiffEvo(parameters_sorted,f,crossover,bounds,zeroCheck,rng)
 		
 		# Calculate new RSS
 		scores = np.ones(len(parameters))*np.inf
-		if config['optimizer']['parallel']:
+		if parallel_task:
 			for j,s in enumerate(pool.map(worker_rss,parameters)):
 				scores[j] = np.sum(s)
 		else:
@@ -306,7 +324,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 				scores[j] = np.sum(rss(parameters[j]))
 
 		# Replace if new parameters are better
-		for j in range(config['optimizer']['pop_size']):
+		for j in range(pop_size):
 			if np.isnan(scores[j]) or scores_sorted[j] < scores[j]:
 				scores[j] = scores_sorted[j]
 				parameters[j] = parameters_sorted[j]
@@ -317,17 +335,17 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 		scores_sorted = scores[idx]
 		
 		# Save Optimizer State
-		if config['optimizer']['save_state'] != 0:
-			if (i % config['optimizer']['save_state']) == 0:
+		if save_state != 0:
+			if (i % save_state) == 0:
 				logger.debug(f"gen #{i}")
 				optimizer_file = OptimizerPopulation(seed,i,scores_sorted,parameters_sorted,rng)
 				with open(optimizer_population_path,'wb') as fb:
 					pickle.dump(optimizer_file,fb)
-		if config['optimizer']['track_evolution']:
+		if track_evolution:
 			parameter_tracker.addGen(parameters_sorted,i,scores_sorted)
 	
 	logger.debug('optimizer done')
-	if config['optimizer']['parallel']:
+	if parallel_task:
 		pool.close()
 		pool.join()
 		logger.debug('Pool shutdown')
@@ -342,7 +360,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 	gene_prop.scores = rss(parameters_sorted[0])
 	gene_prop.parameters = parameters_sorted[0]
 
-	if not config['optimizer']['track_evolution']:
+	if not track_evolution:
 		parameter_tracker = ParameterEvolution(parameters_sorted,scores_sorted)
 
 	return gene_prop, parameter_tracker

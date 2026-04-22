@@ -63,9 +63,10 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
 	f_cov:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] = mod.coverage
 	
-	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,1.0,event_code), (f_z,local_v)
+	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,event_code), (f_z,local_v)
 
 def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> tuple[list[Junction],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
+	logger = logging.getLogger()
 	# Sort groups by position
 	groups =  [i for i in grouped_introns.keys()]
 	groups.sort()
@@ -80,6 +81,60 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 	unassigned_positions = np.ones(len(pos_sorted),dtype=bool)
 	junction_list = [] 
 	zerocheck_list = []
+	
+	# Check if intron is basic (i.e. its first interval MAY NOT BE IN A GROUP).
+	# NOTE: This should never get called as genes where splicing conflicts with cleavage are excluded due to PRO-seq modeling limitations.
+	if intron in [(i[0],i[1]) for i in basic]:
+		# Next group start position
+		upcoming_window = min([g[0] for g in groups if g[0] > intron[1]], default=float('inf'))
+
+		# Remove duplicates
+		local_introns = list(set(basic))
+		
+		# Sort by intron number
+		local_introns.sort(key = lambda x : x[2])
+
+		# Determine which positions need this group (i.e. all positions until the next group starts that are not yet assigned).
+		idx = np.where(np.logical_and(pos_sorted < upcoming_window, unassigned_positions))[0]
+
+		# If no positions, skip
+		if len(idx) > 0:
+			# Find event code
+			event_code = get_event_code(local_introns,cleave)
+
+			# Determine which junction should be used
+			for j,x in enumerate(local_introns):
+				if intron == (x[0],x[1]):
+					jct_str = 'J' + event_code.split('J')[1:][j]
+					break
+
+			# Load event module
+			try: mod = import_module(event_code)
+			except ModuleNotFoundError: 
+				logger.debug(f'Missing module {event_code}')
+				return junction_list, zerocheck_list
+
+			# Get functions from module
+			f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
+			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+			f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] = getattr(mod,jct_str)
+
+			# Get local v index
+			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
+
+			# Get local crticical point index
+			local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
+			
+			# Add junction to junction list
+			junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,event_code))
+
+			# Get new zerochecker
+			zerocheck_list.append((f_z,local_v))
+
+			# Update unassiged_positions
+			unassigned_positions[idx] = False
+
 	for i in range(len(groups)):
 		if intron[0] > groups[i][1]: continue # intron starts after group
 
@@ -109,7 +164,9 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 		# Load event module
 		try: mod = import_module(event_code)
-		except ModuleNotFoundError: break
+		except ModuleNotFoundError: 
+			logger.debug(f'Missing module {event_code}')
+			break
 
 		# Get functions from module
 		f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
@@ -124,7 +181,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
 		
 		# Add junction to junction list
-		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,1.0,event_code))
+		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,event_code))
 
 		# Get new zerochecker
 		zerocheck_list.append((f_z,local_v))
@@ -134,7 +191,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 	return junction_list, zerocheck_list
 
-def initialize_gene(function_dir:Path,gene:GeneData,weight:str|None=None) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
+def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
 	# Add function to path
 	sys.path.append(str(function_dir.resolve()))
 
@@ -166,8 +223,6 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str|None=None) -> tup
 	i,z = initialize_intervals(np.array(basic_start),np.array(basic_stop),basic,[],cleave)
 	intervals.append(i)
 	zero_checkers.append(z)
-#	if weight == 'jct' or weight == 'intron_length':
-#		for i in intervals: i.weight = 0.0
 
 	# Get junctions
 	if isinstance(gene.introns,(list,tuple)):
@@ -186,27 +241,6 @@ def initialize_gene(function_dir:Path,gene:GeneData,weight:str|None=None) -> tup
 			zero_checkers.extend(z)
 			local_jct.extend(jct)
 		junctions = [tuple(local_jct)]
-	"""
-	# Calculate weights
-	if weight == 'cov':
-		for j in junctions: j.weight = 0.0
-	elif weight == 'jct':
-		for j in junctions: j.weight = 1000.0
-	elif weight == 'intron_length':
-		for j in junctions: j.weight = 10**6 / (j.stop - j.start)
-	elif weight == 'even':
-		for j in junctions: j.weight = len(gene.pro) / len(junctions)
-	elif isinstance(weight,(list,tuple)):
-		# Determine maximum RSS for coverage
-		cov_max = np.sum([np.sum((gene.tt[start:stop] - np.average(gene.tt[start:stop]))**2) for i in intervals for start,stop in zip(i.start,i.stop)])
-
-		# Determine maximum RSS for junctions
-		jct_max = np.sum([len(j.final) for j in junctions])
-
-		# Set weights based on maximum RSS
-		for i in intervals: i.weight = weight[0]/cov_max
-		for j in junctions: j.weight = weight[1]/jct_max
-	"""
 
 	return tuple(intervals),tuple(junctions),zero_checkers,np.array(cleave)
 
@@ -225,7 +259,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	logger.debug('loaded bounds')
 	
 	# Get optimization tuple
-	intervals,junctions,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene,config['optimizer']['weight'])
+	intervals,junctions,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene)
 	logger.debug('loaded functions')
 
 	# Get gene minimal gene properties

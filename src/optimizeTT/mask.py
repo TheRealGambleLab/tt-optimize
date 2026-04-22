@@ -1,3 +1,4 @@
+import logging
 import numpy as np
 
 from typing import Callable
@@ -36,6 +37,7 @@ def window_mask_by_func(cov:np.ndarray,threshold:float,window:int|float,critpoin
 	return interval_mask_by_func(cov,threshold,breakpoints,func)
 
 def getMask(algorithm:str,gene:GeneData) -> np.ndarray:
+	logger = logging.getLogger()
 	# Allocate array for mask
 	if isinstance(gene.tt,(list,tuple)):
 		mask = np.ones(len(gene.tt[0]),dtype=bool)
@@ -44,6 +46,7 @@ def getMask(algorithm:str,gene:GeneData) -> np.ndarray:
 	# Skip empty masks
 	if (algorithm == None) or (algorithm == 'None') or (algorithm == 'none') or (algorithm == ''):
 		return mask
+	logger.warning('MASKING IS AN EXPERIMENTAL FEATURE')
 
 	# Parse algorithm string
 	# {source}_{method}_{threshold}
