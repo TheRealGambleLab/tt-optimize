@@ -21,7 +21,7 @@ def get_bounds(n_introns:int,n_cps:int) -> np.ndarray:
 
 	return np.array(g_bounds+v_bounds+p_bounds)
 
-def getEmperics(gene:GeneData,config:dict,introns:list[tuple[int,int]]) -> np.ndarray:
+def getEmpirics(gene:GeneData,config:dict,introns:list[tuple[int,int]]) -> np.ndarray:
 	# Find gene body end
 	gene_body_stop = int(np.max(gene.cps))
 	pause_distance = int(config['parser']['tss']['distance'])
@@ -301,11 +301,11 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 		tes.sort(reverse=True)
 		genomic_intron = [(gene.tss-i[1],gene.tss-i[0]) for i in all_introns]
 
-	# Calculate emperics
-	emperics = getEmperics(gene,config,all_introns)
+	# Calculate empirics
+	empirics = getEmpirics(gene,config,all_introns)
 
 	# Crate optimizer solution variable
-	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]),emperics)
+	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]),empirics)
 
 	# Get ZeroChecker
 	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
