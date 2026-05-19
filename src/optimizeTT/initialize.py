@@ -21,6 +21,34 @@ def get_bounds(n_introns:int,n_cps:int) -> np.ndarray:
 
 	return np.array(g_bounds+v_bounds+p_bounds)
 
+def getEmperics(gene:GeneData,config:dict,introns:list[tuple[int,int]]) -> np.ndarray:
+	# Find gene body end
+	gene_body_stop = int(np.max(gene.cps))
+	pause_distance = int(config['parser']['tss']['distance'])
+
+	# Calculate coverage per nt
+	if isinstance(gene.tt,(list,tuple)):
+		g = sum([float(np.sum(cov[pause_distance:gene_body_stop]) / (gene_body_stop - pause_distance)) for cov in gene.tt])
+	else:
+		g = float(np.sum(gene.tt[pause_distance:gene_body_stop]) / (gene_body_stop - pause_distance))
+	
+	# Calculate intronic junction evidence
+	if isinstance(gene.introns,(list,tuple)):
+		splice = [0.0 for _ in introns]
+		for x in gene.introns:
+			for k,i in enumerate(introns):
+				try: splice[k] += len(x[i][0])	
+				except KeyError: continue
+	else: splice = [float(len(gene.introns[i][0])) for i in introns]
+			
+	# Calculate downstream coverage per CPS
+	cleave = [len(gene.pro) - x for x in gene.cps]
+
+	# Calculate pro per nt
+	pro = float(np.sum(gene.pro[pause_distance:gene_body_stop]) / (gene_body_stop - pause_distance))
+
+	return np.array([g] + splice + cleave + [pro],dtype=float)
+
 def assign_lambdas(gene:GeneData) -> tuple[dict[tuple[int,int],list[tuple[int,int,int]]],list[tuple[int,int,int]],list[tuple[int,int]]]:
 	# Assign lambdas
 	if isinstance(gene.introns,(list,tuple)):
@@ -273,7 +301,11 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 		tes.sort(reverse=True)
 		genomic_intron = [(gene.tss-i[1],gene.tss-i[0]) for i in all_introns]
 
-	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]))
+	# Calculate emperics
+	emperics = getEmperics(gene,config,all_introns)
+
+	# Crate optimizer solution variable
+	gene_prop = OptimizerSolution(gene.gene,gene.chrom,gene.strand,gene.tss,tes,len(gene.pro)-max(gene.cps),genomic_intron,-1,0,np.nan,'',np.array([]),emperics)
 
 	# Get ZeroChecker
 	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
