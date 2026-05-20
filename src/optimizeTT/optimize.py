@@ -40,7 +40,6 @@ class Interval:
 class RssProperties:
 	intervals: tuple[Interval,...]
 	junctions: tuple[tuple[Junction,...],...]
-	mask: np.ndarray
 	cov: tuple[np.ndarray,...]
 	pro: np.ndarray
 	cleave: np.ndarray
@@ -49,7 +48,7 @@ class RssProperties:
 	fixed: float = field(init=False)
 
 	def __post_init__(self) -> None:
-		self.fixed = np.sum([likelihood_fixed_component(x,self.mask) for x in self.cov])
+		self.fixed = np.sum([likelihood_fixed_component(x) for x in self.cov])
 
 class ParameterEvolution:
 	def __init__(self,parameters,scores):
@@ -127,7 +126,7 @@ def getZeroChecker(function_pairs:list[tuple[Callable[[np.ndarray],bool],np.ndar
 		return True
 	return zeroCheck
 
-def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],tau:np.ndarray,scale_factor:float,label:float) -> np.ndarray:
+def calc_score(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...],junctions:tuple[Junction,...],tau:np.ndarray,scale_factor:float,label:float) -> np.ndarray:
 	scores = np.zeros(2)
 
 	g = parameters[0]*scale_factor
@@ -145,7 +144,6 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,mask:np.ndarray,intervals:tu
 		# Iterate over windows in interval
 		for s0,s1 in zip(x.start,x.stop):
 			pos = np.arange(s0,s1)
-			pos = pos[mask[pos]]
 
 			# Model coverage
 			p = x.f_cov(pos,tau,x.critical,g,local_v,vi,dr,label)
@@ -185,7 +183,7 @@ def all_scores(parameters:np.ndarray,prop:RssProperties) -> np.ndarray:
 	tt = tau(parameters,prop.pro,prop.cleave)
 	total_scores = np.zeros(2)
 	for i in range(len(prop.label)):
-		total_scores += calc_score(parameters,prop.cov[i],prop.mask,prop.intervals,prop.junctions[i],tt,prop.scale_factor[i],prop.label[i])
+		total_scores += calc_score(parameters,prop.cov[i],prop.intervals,prop.junctions[i],tt,prop.scale_factor[i],prop.label[i])
 	total_scores[0] += prop.fixed
 	return total_scores
 

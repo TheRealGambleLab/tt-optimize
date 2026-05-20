@@ -10,7 +10,6 @@ from importlib import import_module
 from formats import OptimizerSolution, GeneData
 from formats.events import overlap, get_event_code
 
-from .mask import getMask
 from .optimize import Junction, Interval, RssProperties, getZeroChecker
 
 def get_bounds(n_introns:int,n_cps:int) -> np.ndarray:
@@ -310,9 +309,6 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	# Get ZeroChecker
 	zeroCheck = getZeroChecker(zero_checkers,gene.pro,cleave)
 
-	# Get mask
-	mask = getMask(config['optimizer']['mask'],gene)
-
 	# Update data formats
 	label = config['experimental']['label']
 	if isinstance(gene.tt,(list,tuple)): 
@@ -325,6 +321,6 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 		scale_factor = np.ones(1)
 
 	# Initialize RSS properties
-	prop = RssProperties(intervals,junctions,mask,tuple(cov_data),gene.pro,cleave,scale_factor,label)
+	prop = RssProperties(intervals,junctions,tuple(cov_data),gene.pro,cleave,scale_factor,label)
 
 	return gene_prop,bounds,zeroCheck,prop

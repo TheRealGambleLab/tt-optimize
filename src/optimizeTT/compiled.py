@@ -60,8 +60,8 @@ def tau(parameters:np.ndarray,pro:np.ndarray,cleave:np.ndarray) -> np.ndarray:
 	return tau
 
 @njit(cache=True)
-def likelihood_fixed_component(cov:np.ndarray,pos:np.ndarray) -> float:
+def likelihood_fixed_component(cov:np.ndarray) -> float:
 	fixed_component = 0
-	for c in cov[pos]: 
+	for c in cov:
 		fixed_component += math.lgamma(c+1)
 	return fixed_component
