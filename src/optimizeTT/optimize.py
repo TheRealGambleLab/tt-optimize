@@ -236,7 +236,7 @@ def optimize(optimizer_population_path:Path,gene_prop:OptimizerSolution,bounds:n
 	min_score:int = config['optimizer']['min_score']
 	parallel_task:bool = config['optimizer']['parallel']
 	track_evolution:bool = config['optimizer']['track_evolution']
-	crossover:float = config['optimizer']['cr']
+	crossover:float = config['optimizer']['crossover']
 	mutation_lower:float = config['optimizer']['mutation'][0]
 	mutation_upper:float = config['optimizer']['mutation'][1]
 	save_state:int = config['optimizer']['save_state']
