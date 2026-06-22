@@ -18,11 +18,12 @@ class Junction:
 	status: np.ndarray # Splicing status at each position (0 or 1)
 	start: int # 5' splice site
 	stop: int # 3' splice site
+	spliceout_distance:int # distance from 3' splice site to require intervening introns spliced out
 	critical: np.ndarray # Coordinates of critical points
 	v: np.ndarray # index of v in parameter array for use in this interval
 	f_dr: Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] # Function (v,critTau) -> DR
 	f_vi: Callable[[np.ndarray],np.ndarray] # Function (v) -> VI
-	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] # Function to calculate splicing status
+	f_jct: Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] # Function to calculate splicing status
 	name:str # Event code used
 
 @dataclass
@@ -168,7 +169,7 @@ def calc_score(parameters:np.ndarray,cov:np.ndarray,intervals:tuple[Interval,...
 		dr = x.f_dr(local_v,vi,local_c)
 	
 		# Calculate predicted junctional coverage
-		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,label)
+		p = x.f_jct(x.final,tau,x.critical,gj,local_v,vi,dr,label,x.spliceout_distance)
 
 		# Calculate log probability
 		# Binomial distribution: prob = (p ** x) * (1 - p) ** (1 - x)

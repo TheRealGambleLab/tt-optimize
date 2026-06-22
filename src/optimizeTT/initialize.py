@@ -92,7 +92,7 @@ def initialize_intervals(start:np.ndarray,stop:np.ndarray,subgroup:list[tuple[in
 	
 	return Interval(start,stop,local_c,local_v,f_dr,f_vi,f_cov,event_code), (f_z,local_v)
 
-def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]]) -> tuple[list[Junction],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
+def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.ndarray,grouped_introns:dict[tuple[int,int],list[tuple[int,int,int]]],basic:list[tuple[int,int,int]],cleave:list[tuple[int,int]],spliceout_distance:int) -> tuple[list[Junction],list[tuple[Callable[[np.ndarray], bool],np.ndarray]]]:
 	logger = logging.getLogger()
 	# Sort groups by position
 	groups =  [i for i in grouped_introns.keys()]
@@ -145,7 +145,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-			f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] = getattr(mod,jct_str)
+			f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] = getattr(mod,jct_str)
 
 			# Get local v index
 			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
@@ -154,7 +154,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
 			
 			# Add junction to junction list
-			junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,event_code))
+			junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],spliceout_distance,local_c,local_v,f_dr,f_vi,f_jct,event_code))
 
 			# Get new zerochecker
 			zerocheck_list.append((f_z,local_v))
@@ -199,7 +199,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
 		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
 		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float],np.ndarray] = getattr(mod,jct_str)
+		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] = getattr(mod,jct_str)
 
 		# Get local v index
 		local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
@@ -208,7 +208,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 		local_c = np.unique([0] + [j[0] for j in local_introns] + [j[1] for j in local_introns] + [j[0] for j in cleave])
 		
 		# Add junction to junction list
-		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],local_c,local_v,f_dr,f_vi,f_jct,event_code))
+		junction_list.append(Junction(pos_sorted[idx],status_sorted[idx],intron[0],intron[1],spliceout_distance,local_c,local_v,f_dr,f_vi,f_jct,event_code))
 
 		# Get new zerochecker
 		zerocheck_list.append((f_z,local_v))
@@ -218,7 +218,7 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 
 	return junction_list, zerocheck_list
 
-def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
+def initialize_gene(function_dir:Path,gene:GeneData,spliceout_distance:int) -> tuple[tuple[Interval,...],tuple[tuple[Junction,...],...],list[tuple[Callable[[np.ndarray], bool],np.ndarray]],np.ndarray]:
 	# Add function to path
 	sys.path.append(str(function_dir.resolve()))
 
@@ -257,14 +257,14 @@ def initialize_gene(function_dir:Path,gene:GeneData) -> tuple[tuple[Interval,...
 		for x in gene.introns:
 			local_jct:list[Junction] = []
 			for i,(pos,status) in x.items():
-				jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
+				jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave,spliceout_distance)
 				zero_checkers.extend(z)
 				local_jct.extend(jct)
 			junctions.append(tuple(local_jct))
 	else:
 		local_jct:list[Junction] = []
 		for i,(pos,status) in gene.introns.items():
-			jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave)
+			jct,z = initialize_junctions(i,pos,status,grouped_introns,basic,cleave,spliceout_distance)
 			zero_checkers.extend(z)
 			local_jct.extend(jct)
 		junctions = [tuple(local_jct)]
@@ -286,7 +286,7 @@ def initialize(gene_path:Path,config:dict) -> tuple[OptimizerSolution,np.ndarray
 	logger.debug('loaded bounds')
 	
 	# Get optimization tuple
-	intervals,junctions,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene)
+	intervals,junctions,zero_checkers,cleave = initialize_gene(Path(config['files']['function_directory']),gene,config['parser']['spliceout_distance'])
 	logger.debug('loaded functions')
 
 	# Get gene minimal gene properties
