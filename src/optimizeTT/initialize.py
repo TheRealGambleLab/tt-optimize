@@ -142,10 +142,14 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 				return junction_list, zerocheck_list
 
 			# Get functions from module
-			f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
-			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
-			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-			f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] = getattr(mod,jct_str)
+			try:
+				f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
+				f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+				f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+				f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] = getattr(mod,jct_str)
+			except AttributeError:
+				logger.debug(f'Incomplete module {event_code}')
+				return junction_list, zerocheck_list
 
 			# Get local v index
 			local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
@@ -196,10 +200,14 @@ def initialize_junctions(intron:tuple[int,int],position:np.ndarray,status:np.nda
 			break
 
 		# Get functions from module
-		f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
-		f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
-		f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
-		f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] = getattr(mod,jct_str)
+		try:
+			f_z:Callable[[np.ndarray],bool] = mod.zeroCheck
+			f_vi:Callable[[np.ndarray],np.ndarray] = mod.calculateVI
+			f_dr:Callable[[np.ndarray,np.ndarray,np.ndarray],np.ndarray] = mod.calculateDR
+			f_jct:Callable[[np.ndarray,np.ndarray,np.ndarray,float,np.ndarray,np.ndarray,np.ndarray,float,int],np.ndarray] = getattr(mod,jct_str)
+		except AttributeError:
+			logger.debug(f'Incomplete module {event_code}')
+			break
 
 		# Get local v index
 		local_v = np.unique([j[2] for j in local_introns] + [j[1] for j in cleave]) + 1
