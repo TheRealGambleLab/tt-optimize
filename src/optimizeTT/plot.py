@@ -13,37 +13,55 @@ from .initialize import initialize_gene, assign_lambdas, initialize_junctions
 
 matplotlib.use('Agg')  # Set the rendering backend to 'Agg'
 
-def evolutionPlot(param:ParameterEvolution,path:Path,name:str) -> None:
+def evolutionPlot(param:ParameterEvolution,path:Path,name:str,n_introns:int,n_cps:int) -> None:
 	# Assume path is a pathlib Path.
 	param.concat()
 	if type(param.parameters) != np.ndarray:
 		raise Exception('ParameterEvolution.parameters is not a numpy array after concatenation')
-	parameter_names = ['g'] + [f'v{i}' for i in range(len(param.parameters[0,:])-2)] + ['p']
-	counter = -1
-	for i,x in enumerate(parameter_names):
-		if i % 4 == 0:
-			if counter >= 0:
-				plt.legend()
-				plt.savefig(path / f'parameters_{counter}.png',dpi=100)
-				plt.close()
-			counter += 1
-			plt.figure()
-			plt.xlabel('generation')
-			plt.ylabel('log10(rate)')
-			plt.title(f'{name} parameters {counter}')
-		plt.plot(param.gen,np.log10(param.parameters[:,i]),'.',label=x,markersize=1)
-	plt.legend()
-	plt.savefig(path / f'parameters_{counter}.png',dpi=100)
+
+	# Plot G, elongation rate, and cleavage rates separately from introns.
+	plt.figure(figsize=(4,3))
+	plt.plot(param.gen,param.parameters[:,0],'.',label='G',markersize=1,rasterized=True,markeredgecolor='none')
+	for i in range(n_cps):
+		parameter_idx = 1+n_introns+i
+		plt.plot(param.gen,param.parameters[:,parameter_idx],'.',label=f'Cleavage {i+1}',markersize=1,rasterized=True,markeredgecolor='none')
+	plt.plot(param.gen,param.parameters[:,-1],'.',label='Elongation Rate',markersize=2,rasterized=True,markeredgecolor='none')
+	plt.yscale('log')
+	plt.xlabel('Generation')
+	plt.ylabel('Parameter Value')
+	plt.title(f'{name} Parameters')
+	plt.legend(loc='lower left',markerscale=5)
+	plt.tight_layout()
+	plt.savefig(path/'parameters.pdf',dpi=400)
 	plt.close()
 
-	# Plot Likelihood
-	plt.figure()
-	plt.ylim(min(param.scores),min(param.scores[param.gen == 0]))
-	plt.plot(param.gen,param.scores,'.',markersize=1)
-	plt.xlabel('generation')
-	plt.ylabel('-log(likelihood)')
-	plt.title(name+' Score')
-	plt.savefig(path / f'{name}_rss.png',dpi=100)
+	# Plot up to five intron half-lives per figure.
+	for figure_idx,intron_start in enumerate(range(0,n_introns,5),start=1):
+		plt.figure(figsize=(4,3))
+		for intron_idx in range(intron_start,min(intron_start+5,n_introns)):
+			half_life = np.log(2)/param.parameters[:,intron_idx+1]
+			plt.plot(param.gen,half_life,'.',label=f'Intron {intron_idx+1}',markersize=2,rasterized=True,markeredgecolor='none')
+		plt.yscale('log')
+		plt.ylim(10**-1,10**2)
+		plt.xlabel('Generation')
+		plt.ylabel('Intron Half-Life (minutes)')
+		plt.title(f'{name} Introns')
+		plt.legend(loc='lower right',markerscale=7)
+		plt.tight_layout()
+		plt.savefig(path/f'introns_{figure_idx}.pdf',dpi=400)
+		plt.close()
+
+	# Plot negative log-likelihood scores.
+	plt.figure(figsize=(4,3))
+	plt.plot(param.gen,param.scores,'.',markersize=2,rasterized=True,markeredgecolor='none')
+	plt.yscale('log')
+	minimum_score = np.min(param.scores)*0.9
+	plt.ylim(minimum_score,10*minimum_score)
+	plt.xlabel('Generation')
+	plt.ylabel('Negative Log-Likelihood')
+	plt.title(name+' Likelihood')
+	plt.tight_layout()
+	plt.savefig(path/f'likelihood.pdf',dpi=400)
 	plt.close()
 
 @dataclass
@@ -106,51 +124,90 @@ def get_weight_intervals(introns:list[tuple[int,int]],txend:np.ndarray) -> list[
 	output = intervals_intronic+intervals_alternative+intervals_exonic
 	return output
 
-def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,offset:int=5,show_introns:bool=True,bin_size:int=100,resolution:int=400):
-	# Create figure axis
-	fig, axs = plt.subplots(3,1,sharex=True,figsize=(10,4))
+def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,offset:float|list[float]=5,spliceout_distance:int=200,scale_factor:float|list[float]=1.0,show_introns:bool=False,bin_size:int=200,resolution:int=400):
+	if isinstance(offset,list): offset = offset[0]
+	if isinstance(scale_factor,list): scale_factor = scale_factor[0]
+	if bin_size < 1:
+		raise ValueError('bin_size must be positive')
 
-	# Organize bins
-	bin_count = len(gene.pro) // bin_size
-	n = np.array_split(np.arange(len(gene.pro)),bin_count)
-	x = np.array([np.min(i) for i in n])
+	# Use model critical points as bin boundaries so that every exon, intron,
+	# and alternative interval starts with a fresh bin.
+	intervals,junctions,zero_checkers,cleave = initialize_gene(function_path,gene,spliceout_distance)
+	critical_points = {0,len(gene.pro)}
+	for interval in intervals:
+		critical_points.update(int(point) for point in interval.critical if 0 < point < len(gene.pro))
+	boundaries = sorted(critical_points)
+	bins = []
+	for start,stop in zip(boundaries[:-1],boundaries[1:]):
+		for bin_start in range(start,stop,bin_size):
+			bins.append(np.arange(bin_start,min(bin_start+bin_size,stop)))
+	x = np.array([bin_values[0] for bin_values in bins])
+	bin_widths = np.array([len(bin_values) for bin_values in bins])
 
 	# Plot PROseq
-	y_pro = np.array([np.sum(gene.pro[i]) for i in n])
-	axs[0].bar(x,y_pro,bin_size, align='edge')
-	axs[0].set_ylabel('total pro')
+	y_pro = np.array([np.average(gene.pro[bin_values]) for bin_values in bins])
+	pro_peak = float(np.max(y_pro))
+	# Set the lower range from coverage after the promoter-proximal window.
+	downstream_pro = y_pro[x >= 200]
+	pro_background = float(np.max(downstream_pro)) if len(downstream_pro) else 0.0
+	show_pro_break = pro_peak > 2*pro_background and pro_background > 0
+
+	if show_pro_break:
+		fig = plt.figure(figsize=(8,2))
+		grid = fig.add_gridspec(4,1,height_ratios=[1,1,2,0.5],hspace=0.15)
+		pro_upper = fig.add_subplot(grid[0])
+		pro_lower = fig.add_subplot(grid[1],sharex=pro_upper)
+		tt_axis = fig.add_subplot(grid[2],sharex=pro_upper)
+		structure_axis = fig.add_subplot(grid[3],sharex=pro_upper)
+		for axis in (pro_upper,pro_lower):
+			axis.bar(x,y_pro,bin_widths,align='edge')
+		pro_lower.set_ylim(0,1.1*pro_background)
+		pro_upper.set_ylim(max(1.2*pro_background,0.8*pro_peak),1.05*pro_peak)
+		pro_upper.spines['bottom'].set_visible(False)
+		pro_lower.spines['top'].set_visible(False)
+		pro_upper.tick_params(axis='x',bottom=False,labelbottom=False)
+		d = 0.012
+		pro_upper.plot((-d,+d),(-d,+d),transform=pro_upper.transAxes,color='k',clip_on=False)
+		pro_lower.plot((-d,+d),(1-d,1+d),transform=pro_lower.transAxes,color='k',clip_on=False)
+	else:
+		fig, (pro_lower,tt_axis,structure_axis) = plt.subplots(3,1,sharex=True,figsize=(10,4))
+		pro_lower.bar(x,y_pro,bin_widths,align='edge')
+		pro_lower.set_ylabel('PRO-seq\nfragments/nt')
+		pro_upper = None
 
 	# Plot TTseq
-	if isinstance(gene.tt,list): y_tt = np.array([np.average(gene.tt[0][i]) for i in n])
-	else :y_tt = np.array([np.average(gene.tt[i]) for i in n])
-	axs[1].bar(x,y_tt,bin_size, align='edge')
-	axs[1].set_ylabel('avg tt')
+	if isinstance(gene.tt,list): y_tt = np.array([np.average(gene.tt[0][bin_values]) for bin_values in bins])
+	else: y_tt = np.array([np.average(gene.tt[bin_values]) for bin_values in bins])
+	tt_axis.bar(x,y_tt,bin_widths,align='edge')
+	if pro_upper is None:
+		tt_axis.set_ylabel('TT-seq\nfragments/nt',labelpad=0)
 
 	# Remove spines and ticks
-	for i in [0,1]:
-		axs[i].spines['top'].set_visible(False)
-		axs[i].spines['right'].set_visible(False)
-		axs[i].tick_params(axis='both', which='both', length=0)
+	for axis in (pro_lower,tt_axis):
+		axis.spines['top'].set_visible(False)
+		axis.spines['right'].set_visible(False)
+		axis.tick_params(axis='both',which='both',length=0)
+		axis.tick_params(axis='x',labelbottom=False)
+	if pro_upper is not None:
+		pro_upper.spines['top'].set_visible(False)
+		pro_upper.spines['right'].set_visible(False)
+		pro_upper.tick_params(axis='y',which='both',length=0)
 
 	# Model coverage
 	if isinstance(parameters, dict): parameter_dict = parameters
 	else: parameter_dict = {"": parameters}
 	show_model_labels = len(parameter_dict) > 1
 	default_colors = plt.rcParams["axes.prop_cycle"].by_key().get("color", [])
-	if len(default_colors) > 1: model_colors = default_colors[1:]
-	elif len(default_colors) == 1: model_colors = default_colors
-	else: model_colors = ["k"]
+	model_colors = ["black"] + default_colors
 
 	for idx,(ll,p) in enumerate(parameter_dict.items()):
-		intervals,junctions,zero_checkers,cleave = initialize_gene(function_path,gene)
-		
 		# Calculate positional tau
 		t = tau(p,gene.pro,cleave)		
 
 		# Allocate array for model
 		model = np.zeros(len(gene.pro))
 
-		g = p[0]
+		g = p[0]*scale_factor
 		for x in intervals:
 			# Get local variables
 			local_v = p[x.v]
@@ -165,9 +222,9 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.
 				# Model coverage
 				model[s0:s1] = x.f_cov(np.arange(s0,s1),t,x.critical,g,local_v,vi,dr,offset)
 		plot_label = ll if show_model_labels else None
-		axs[1].plot(np.arange(len(model)),model,linewidth=0.8,label=plot_label,color=model_colors[idx % len(model_colors)])
+		tt_axis.plot(np.arange(len(model)),model,linewidth=1.5,label=plot_label,color=model_colors[idx % len(model_colors)])
 	if show_model_labels:
-		axs[1].legend()
+		tt_axis.legend()
 	
 	# Create labels
 	if isinstance(gene.introns,list): introns = [i for i in gene.introns[0].keys()]
@@ -176,41 +233,48 @@ def coverage_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.
 	
 	for x in exon_weight_intervals:
 		if x.type == 'I':
-			axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=1,color='black')
+			structure_axis.plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=1,color='black')
 		elif x.type == 'A':
-			axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=2,color='grey')
+			structure_axis.plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=2,color='grey')
 		elif x.type == 'C':
-			axs[-1].plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=4,color='silver')
+			structure_axis.plot(np.arange(start=x.start,stop=x.stop),np.zeros(x.stop-x.start),linewidth=4,color='silver')
 	# Find cleavage sites
 	for x in gene.cps:
-		axs[-1].plot([x],[0],'r|')
+		structure_axis.plot([x],[0],'r|')
 	y_min = -1
 	if show_introns:
 		# Show splice-sites
 		for j in range(len(gene.introns)):
-			axs[-1].plot(np.arange(start=introns[j][0],stop=introns[j][1]),(-1*j-2)*np.ones(introns[j][1]-introns[j][0]),color='darkgoldenrod')
+			structure_axis.plot(np.arange(start=introns[j][0],stop=introns[j][1]),(-1*j-2)*np.ones(introns[j][1]-introns[j][0]),color='darkgoldenrod')
 		y_min = -2*j-3
-	axs[-1].set_ylim(y_min,1)
+	structure_axis.set_ylim(y_min,1)
 
 	# Remove spines and ticks
-	axs[-1].spines['top'].set_visible(False)
-	axs[-1].spines['right'].set_visible(False)
-	axs[-1].spines['left'].set_visible(False)
-	axs[-1].tick_params(axis='y', which='both', length=0)
-	axs[-1].get_yaxis().set_visible(False)
+	structure_axis.spines['top'].set_visible(False)
+	structure_axis.spines['right'].set_visible(False)
+	structure_axis.spines['left'].set_visible(False)
+	structure_axis.tick_params(axis='y',which='both',length=0)
+	structure_axis.get_yaxis().set_visible(False)
 
 	# Add x-axis label to the last subplot
-	axs[-1].set_xlabel("Distance from TSS")
+	structure_axis.set_xlabel("Distance from TSS")
 
-	# Adjust layout
-	plt.tight_layout()
-	plt.subplots_adjust(hspace=0.2)
+	# The broken PRO axis shares x-limits across a GridSpec, which is not
+	# compatible with tight_layout. Use fixed spacing to avoid layout warnings.
+	fig.subplots_adjust(left=0.07,right=0.98,top=0.95,bottom=0.21,hspace=0.2)
+	if pro_upper is not None:
+		label_x = pro_lower.get_position().x0-0.035
+		pro_label_y = (pro_lower.get_position().y0+pro_upper.get_position().y1)/2
+		tt_label_y = (tt_axis.get_position().y0+tt_axis.get_position().y1)/2
+		fig.text(label_x,pro_label_y,'PRO-seq',ha='center',va='center',rotation='vertical')
+		fig.text(label_x,tt_label_y,'TT-seq',ha='center',va='center',rotation='vertical')
 
 	# Show the plots
 	plt.savefig(out_path,dpi=resolution)
 	plt.close()
 
-def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,offset:int,pro_normalize:bool=False,resolution:int=400):
+def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,np.ndarray],function_path:Path,offset:float|list[float],spliceout_distance:int,pro_normalize:bool=False,resolution:int=400):
+	if isinstance(offset,list): offset = offset[0]
 	if isinstance(gene.introns,list): introns = gene.introns[0]
 	else: introns = gene.introns
 
@@ -257,9 +321,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,n
 		parameter_dict = {"": parameters}
 	show_model_labels = len(parameter_dict) > 1
 	default_colors = plt.rcParams["axes.prop_cycle"].by_key().get("color", [])
-	if len(default_colors) > 1: model_colors = default_colors[1:]
-	elif len(default_colors) == 1: model_colors = default_colors
-	else: model_colors = ["k"]
+	model_colors = ["black"] + default_colors
 
 	# Set up shared parameters
 	grouped_introns, basic, cleave = assign_lambdas(gene)
@@ -273,7 +335,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,n
 			predicted = np.zeros(len(pos))*np.nan
 
 			# Get equations used to solve for each position
-			junctions,zerocheck = initialize_junctions(intron,pos,predicted,grouped_introns,basic,cleave)
+			junctions,zerocheck = initialize_junctions(intron,pos,predicted,grouped_introns,basic,cleave,spliceout_distance)
 
 			# Solve for status
 			for jct in junctions:
@@ -287,7 +349,7 @@ def junctional_plot(gene:GeneData,out_path:Path,parameters:np.ndarray|dict[str,n
 				gj = 1/offset
 
 				# Calculate predicted junctional coverage
-				x = jct.f_jct(jct.final,time2nt,jct.critical,gj,local_v,vi,dr,offset)
+				x = jct.f_jct(jct.final,time2nt,jct.critical,gj,local_v,vi,dr,offset,spliceout_distance)
 
 				# Assign to predicted
 				predicted[jct.final-intron[1]] = x
